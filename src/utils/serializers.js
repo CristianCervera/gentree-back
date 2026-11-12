@@ -12,6 +12,7 @@ export const privateUser = (u) =>
     email: u.email,
     hasPassword: Boolean(u.password_hash),
     hasGoogle: Boolean(u.google_id),
+    preferences: { locale: u.locale, theme: u.theme },
     createdAt: u.created_at,
   };
 

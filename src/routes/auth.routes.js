@@ -7,7 +7,8 @@ import { config } from '../config.js';
 import { validate } from '../utils/validate.js';
 import { signToken } from '../utils/token.js';
 import { privateUser } from '../utils/serializers.js';
-import { conflict, unauthorized } from '../utils/httpError.js';
+import { conflict, HttpError, unauthorized } from '../utils/httpError.js';
+import { LOCALES } from '../i18n.js';
 import { requireAuth } from '../middleware/auth.js';
 import { verifyGoogleCredential } from '../services/google.js';
 
@@ -18,7 +19,7 @@ const authLimiter = rateLimit({
   limit: config.env === 'test' ? 1000 : 50,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  message: { error: 'Demasiados intentos, inténtalo más tarde' },
+  handler: (_req, _res, next) => next(new HttpError(429, 'Demasiados intentos, inténtalo más tarde')),
 });
 
 const usernameSchema = z
@@ -28,7 +29,12 @@ const usernameSchema = z
   .max(40, 'El usuario no puede superar 40 caracteres')
   .regex(/^[a-zA-Z0-9_.-]+$/, 'El usuario solo puede contener letras, números, puntos, guiones y guiones bajos');
 
+const localeSchema = z.enum(LOCALES);
+const themeSchema = z.enum(['light', 'dark', 'system']);
+
 const registerSchema = z.object({
+  locale: localeSchema.optional(),
+  theme: themeSchema.optional(),
   username: usernameSchema,
   password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128),
   displayName: z.string().trim().max(100).optional(),
@@ -58,6 +64,8 @@ router.post('/register', authLimiter, async (req, res) => {
       email,
       password_hash: await bcrypt.hash(data.password, 10),
       display_name: data.displayName || data.username,
+      ...(data.locale && { locale: data.locale }),
+      ...(data.theme && { theme: data.theme }),
     })
     .returning('*');
   res.status(201).json(session(user));
@@ -85,7 +93,10 @@ async function uniqueUsername(base) {
 }
 
 router.post('/google', authLimiter, async (req, res) => {
-  const { credential } = validate(z.object({ credential: z.string().min(1) }), req.body);
+  const { credential, locale, theme } = validate(
+    z.object({ credential: z.string().min(1), locale: localeSchema.optional(), theme: themeSchema.optional() }),
+    req.body,
+  );
   const payload = await verifyGoogleCredential(credential);
   const email = payload.email_verified ? payload.email?.toLowerCase() : null;
 
@@ -108,6 +119,8 @@ router.post('/google', authLimiter, async (req, res) => {
         google_id: payload.sub,
         display_name: (payload.name || email || 'Usuario').slice(0, 100),
         avatar_url: payload.picture || null,
+        ...(locale && { locale }),
+        ...(theme && { theme }),
       })
       .returning('*');
   }
@@ -118,12 +131,21 @@ router.get('/me', requireAuth, (req, res) => {
   res.json({ user: privateUser(req.user) });
 });
 
+/** Actualiza el perfil y las preferencias (idioma y tema) del usuario. */
 router.patch('/me', requireAuth, async (req, res) => {
-  const data = validate(z.object({ displayName: z.string().trim().min(1).max(100) }), req.body);
-  const [user] = await db('users')
-    .where({ id: req.user.id })
-    .update({ display_name: data.displayName, updated_at: db.fn.now() })
-    .returning('*');
+  const data = validate(
+    z.object({
+      displayName: z.string().trim().min(1).max(100).optional(),
+      locale: localeSchema.optional(),
+      theme: themeSchema.optional(),
+    }),
+    req.body,
+  );
+  const patch = { updated_at: db.fn.now() };
+  if (data.displayName !== undefined) patch.display_name = data.displayName;
+  if (data.locale !== undefined) patch.locale = data.locale;
+  if (data.theme !== undefined) patch.theme = data.theme;
+  const [user] = await db('users').where({ id: req.user.id }).update(patch).returning('*');
   res.json({ user: privateUser(user) });
 });
 

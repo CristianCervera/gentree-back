@@ -53,3 +53,33 @@ describe('auth', () => {
     expect(linked.body.user.hasGoogle).toBe(true);
   });
 });
+
+describe('preferencias e idioma', () => {
+  it('guarda idioma y tema en el perfil', async () => {
+    const reg = await api().post('/api/auth/register').send({ username: 'eva', password: 'secreto123', locale: 'en', theme: 'dark' });
+    expect(reg.body.user.preferences).toEqual({ locale: 'en', theme: 'dark' });
+    const auth = { Authorization: `Bearer ${reg.body.token}` };
+
+    const upd = await api().patch('/api/auth/me').set(auth).send({ theme: 'light', locale: 'es' });
+    expect(upd.body.user.preferences).toEqual({ locale: 'es', theme: 'light' });
+    expect((await api().get('/api/auth/me').set(auth)).body.user.preferences.theme).toBe('light');
+    expect((await api().patch('/api/auth/me').set(auth).send({ theme: 'azul' })).status).toBe(400);
+
+    const def = await registerUser();
+    expect(def.user.preferences).toEqual({ locale: 'es', theme: 'system' });
+  });
+
+  it('traduce los errores al inglés', async () => {
+    const anon = await api().post('/api/auth/login').set('Accept-Language', 'en-US,en;q=0.9').send({ username: 'x', password: 'y' });
+    expect(anon.body.error).toBe('Incorrect username or password');
+    const es = await api().post('/api/auth/login').send({ username: 'x', password: 'y' });
+    expect(es.body.error).toBe('Usuario o contraseña incorrectos');
+
+    // Con sesión manda la preferencia del usuario
+    const { auth } = await registerUser({ locale: 'en' });
+    const res = await api().get('/api/trees/00000000-0000-0000-0000-000000000000').set(auth);
+    expect(res.body.error).toBe('Tree not found');
+    const val = await api().post('/api/trees').set(auth).send({ name: '' });
+    expect(val.body.error).toBe('The tree name is required');
+  });
+});
