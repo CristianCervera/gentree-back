@@ -45,7 +45,7 @@ Tests: `npm test` (usa la base de datos `gentree_test` o `TEST_DATABASE_URL`).
 
 | Tabla           | Descripción |
 |-----------------|-------------|
-| `users`         | Usuario (contraseña y/o cuenta de Google) |
+| `users`         | Usuario (contraseña y/o cuenta de Google) y sus preferencias `locale` (`es`/`en`) y `theme` (`light`/`dark`/`system`) |
 | `trees`         | Árbol genealógico; pertenece a un usuario y tiene una persona raíz |
 | `persons`       | Nodo del árbol: nombre (obligatorio), descripción y foto opcional |
 | `relationships` | `parent` (A es progenitor de B) o `partner` (A y B son pareja) |
@@ -56,6 +56,11 @@ Reglas que valida la API: máximo dos progenitores por persona, sin ciclos
 (nadie puede ser antepasado de sí mismo), sin parejas duplicadas ni entre progenitor e hijo.
 Los árboles son privados: quien no es propietario ni invitado recibe un 404.
 
+## Idiomas
+
+Los mensajes de error se escriben en español en el código y se traducen al responder
+(`src/i18n.js`): se usa el idioma guardado del usuario o, sin sesión, la cabecera `Accept-Language`.
+
 ## API
 
 Todas las rutas (salvo registro/login/google/config/health) requieren `Authorization: Bearer <token>`.
@@ -63,10 +68,10 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 ### Autenticación
 | Método | Ruta | Cuerpo / notas |
 |---|---|---|
-| POST | `/api/auth/register` | `{ username, password, displayName?, email? }` → `{ token, user }` |
+| POST | `/api/auth/register` | `{ username, password, displayName?, email?, locale?, theme? }` → `{ token, user }` |
 | POST | `/api/auth/login` | `{ username (o email), password }` → `{ token, user }` |
-| POST | `/api/auth/google` | `{ credential }` (ID token de Google) → `{ token, user }` |
-| GET / PATCH | `/api/auth/me` | Perfil del usuario; PATCH `{ displayName }` |
+| POST | `/api/auth/google` | `{ credential, locale?, theme? }` (ID token de Google) → `{ token, user }` |
+| GET / PATCH | `/api/auth/me` | Perfil del usuario (incluye `preferences: { locale, theme }`); PATCH `{ displayName?, locale?, theme? }` |
 
 ### Usuarios
 | GET | `/api/users?q=texto` | Busca usuarios (mín. 2 caracteres) |
