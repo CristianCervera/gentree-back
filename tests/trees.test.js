@@ -1,0 +1,142 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { api, db, registerUser, resetDb } from './helpers.js';
+
+beforeEach(resetDb);
+afterAll(() => db.destroy());
+
+async function createTree(auth, body = { name: 'Familia' }) {
+  const res = await api().post('/api/trees').set(auth).send(body);
+  expect(res.status).toBe(201);
+  return res.body.tree;
+}
+
+const addPerson = (auth, treeId, body) => api().post(`/api/trees/${treeId}/persons`).set(auth).send(body);
+
+describe('árboles y personas', () => {
+  it('crea un árbol partiendo de uno mismo', async () => {
+    const { auth, user } = await registerUser({ displayName: 'Ana García' });
+    const tree = await createTree(auth);
+    const full = await api().get(`/api/trees/${tree.id}`).set(auth);
+    expect(full.body.tree.role).toBe('owner');
+    expect(full.body.persons).toHaveLength(1);
+    expect(full.body.persons[0].name).toBe('Ana García');
+    expect(full.body.tree.rootPersonId).toBe(full.body.persons[0].id);
+    expect(full.body.tree.owner.id).toBe(user.id);
+  });
+
+  it('crea un árbol partiendo de otra persona', async () => {
+    const { auth } = await registerUser();
+    const bad = await api().post('/api/trees').set(auth).send({ name: 'X', startFrom: 'other' });
+    expect(bad.status).toBe(400);
+    const tree = await createTree(auth, { name: 'Abuelos', startFrom: 'other', rootPerson: { name: 'Abuelo Juan', description: 'Herrero' } });
+    const full = await api().get(`/api/trees/${tree.id}`).set(auth);
+    expect(full.body.persons[0]).toMatchObject({ name: 'Abuelo Juan', description: 'Herrero' });
+  });
+
+  it('añade padres, hijos, parejas y hermanos con sus reglas', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const rootId = tree.rootPersonId;
+
+    const mom = (await addPerson(auth, tree.id, { name: 'Mamá', relation: 'parent', relativeId: rootId })).body.person;
+    const dad = (await addPerson(auth, tree.id, { name: 'Papá', relation: 'parent', relativeId: rootId })).body.person;
+    const third = await addPerson(auth, tree.id, { name: 'Otro', relation: 'parent', relativeId: rootId });
+    expect(third.status).toBe(400); // máximo dos progenitores
+
+    const partner = await api().post(`/api/trees/${tree.id}/relationships`).set(auth)
+      .send({ type: 'partner', personAId: mom.id, personBId: dad.id });
+    expect(partner.status).toBe(201);
+    const dup = await api().post(`/api/trees/${tree.id}/relationships`).set(auth)
+      .send({ type: 'partner', personAId: dad.id, personBId: mom.id });
+    expect(dup.status).toBe(409);
+
+    const sib = await addPerson(auth, tree.id, { name: 'Hermana', relation: 'sibling', relativeId: rootId });
+    expect(sib.status).toBe(201);
+    expect(sib.body.relationships).toHaveLength(2);
+
+    const noParents = await addPerson(auth, tree.id, { name: 'Tío', relation: 'sibling', relativeId: mom.id });
+    expect(noParents.status).toBe(400);
+
+    const wife = (await addPerson(auth, tree.id, { name: 'Esposa', relation: 'partner', relativeId: rootId })).body.person;
+    const kid = await addPerson(auth, tree.id, { name: 'Hijo', relation: 'child', relativeId: rootId, otherParentId: wife.id });
+    expect(kid.status).toBe(201);
+    expect(kid.body.relationships).toHaveLength(2);
+
+    // ciclo: el hijo no puede ser progenitor de la madre
+    const cycle = await api().post(`/api/trees/${tree.id}/relationships`).set(auth)
+      .send({ type: 'parent', personAId: kid.body.person.id, personBId: mom.id });
+    expect(cycle.status).toBe(400);
+
+    const full = await api().get(`/api/trees/${tree.id}`).set(auth);
+    expect(full.body.persons).toHaveLength(6);
+    expect(full.body.relationships).toHaveLength(8);
+
+    // borrar persona borra sus relaciones
+    expect((await api().delete(`/api/trees/${tree.id}/persons/${mom.id}`).set(auth)).status).toBe(204);
+    const after = await api().get(`/api/trees/${tree.id}`).set(auth);
+    expect(after.body.relationships).toHaveLength(5);
+  });
+
+  it('sube, sustituye y elimina fotos', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+    const res = await api().post(`/api/trees/${tree.id}/persons`).set(auth)
+      .field('name', 'Con foto').field('description', 'hola')
+      .attach('photo', png, { filename: 'a.png', contentType: 'image/png' });
+    expect(res.status).toBe(201);
+    expect(res.body.person.photoUrl).toMatch(/^\/uploads\/.+\.png$/);
+    expect((await api().get(res.body.person.photoUrl)).status).toBe(200);
+
+    const bad = await api().post(`/api/trees/${tree.id}/persons`).set(auth)
+      .field('name', 'X').attach('photo', Buffer.from('hola'), { filename: 'a.txt', contentType: 'text/plain' });
+    expect(bad.status).toBe(400);
+
+    const noName = await api().post(`/api/trees/${tree.id}/persons`).set(auth).field('name', '  ');
+    expect(noName.status).toBe(400);
+
+    const removed = await api().patch(`/api/trees/${tree.id}/persons/${res.body.person.id}`).set(auth)
+      .send({ removePhoto: true, name: 'Sin foto' });
+    expect(removed.body.person).toMatchObject({ photoUrl: null, name: 'Sin foto' });
+    expect((await api().get(res.body.person.photoUrl)).status).toBe(404);
+  });
+
+  it('mantiene los árboles privados y permite compartirlos', async () => {
+    const owner = await registerUser();
+    const other = await registerUser();
+    const tree = await createTree(owner.auth);
+
+    expect((await api().get(`/api/trees/${tree.id}`).set(other.auth)).status).toBe(404);
+    expect((await addPerson(other.auth, tree.id, { name: 'Intruso' })).status).toBe(404);
+
+    const share = await api().post(`/api/trees/${tree.id}/shares`).set(owner.auth).send({ userId: other.user.id });
+    expect(share.status).toBe(201);
+
+    const list = await api().get('/api/trees').set(other.auth);
+    expect(list.body.owned).toHaveLength(0);
+    expect(list.body.shared[0]).toMatchObject({ id: tree.id, role: 'viewer', personCount: 1 });
+
+    expect((await api().get(`/api/trees/${tree.id}`).set(other.auth)).body.tree.role).toBe('viewer');
+    expect((await addPerson(other.auth, tree.id, { name: 'Lector' })).status).toBe(403);
+    expect((await api().delete(`/api/trees/${tree.id}`).set(other.auth)).status).toBe(403);
+
+    await api().post(`/api/trees/${tree.id}/shares`).set(owner.auth).send({ userId: other.user.id, role: 'editor' });
+    expect((await addPerson(other.auth, tree.id, { name: 'Editor' })).status).toBe(201);
+    expect((await api().post(`/api/trees/${tree.id}/shares`).set(other.auth).send({ userId: owner.user.id })).status).toBe(403);
+
+    const shares = await api().get(`/api/trees/${tree.id}/shares`).set(owner.auth);
+    expect(shares.body.shares).toHaveLength(1);
+
+    // el invitado puede abandonar el árbol
+    expect((await api().delete(`/api/trees/${tree.id}/shares/${other.user.id}`).set(other.auth)).status).toBe(204);
+    expect((await api().get(`/api/trees/${tree.id}`).set(other.auth)).status).toBe(404);
+
+    expect((await api().delete(`/api/trees/${tree.id}`).set(owner.auth)).status).toBe(204);
+    expect((await api().get('/api/trees').set(owner.auth)).body.owned).toHaveLength(0);
+  });
+
+  it('devuelve 404 con ids mal formados', async () => {
+    const { auth } = await registerUser();
+    expect((await api().get('/api/trees/no-es-uuid').set(auth)).status).toBe(404);
+  });
+});

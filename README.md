@@ -1,1 +1,111 @@
 # gentree-back
+
+API REST + WebSockets de **GenTree**, el generador de árboles genealógicos.
+El frontend (Vue 3) vive en el repositorio [`gentree`](https://github.com/CristianCervera/gentree).
+
+## Stack
+
+- **Node.js ≥ 20** + **Express 5**
+- **PostgreSQL** con **Knex** (migraciones en `src/db/migrations`)
+- **JWT** para la sesión, **bcrypt** para contraseñas
+- **Google Identity Services** (verificación del ID token con `google-auth-library`)
+- **Socket.IO** para mensajes en tiempo real y avisos de cambios en árboles compartidos
+- **Multer** para las fotos de las personas (se guardan en `uploads/`)
+- **Zod** para validar las entradas, **Vitest + Supertest** para los tests
+
+## Puesta en marcha
+
+```bash
+# 1. Base de datos
+createuser -P gentree          # contraseña: gentree
+createdb -O gentree gentree
+createdb -O gentree gentree_test   # solo para los tests
+
+# 2. Configuración
+cp .env.example .env           # revisa JWT_SECRET, CLIENT_URL y GOOGLE_CLIENT_ID
+
+# 3. Dependencias y migraciones
+npm install
+npm run migrate
+
+# 4. Arrancar
+npm run dev                    # http://localhost:3000
+```
+
+Tests: `npm test` (usa la base de datos `gentree_test` o `TEST_DATABASE_URL`).
+
+### Login con Google
+
+1. En Google Cloud Console crea un *OAuth client ID* de tipo **Web application**.
+2. Añade `http://localhost:5173` (y tu dominio de producción) en *Authorized JavaScript origins*.
+3. Pon el client ID en `GOOGLE_CLIENT_ID`. El frontend lo obtiene de `GET /api/config`,
+   así que no hace falta configurarlo en dos sitios. Si está vacío, el botón de Google no se muestra.
+
+## Modelo de datos
+
+| Tabla           | Descripción |
+|-----------------|-------------|
+| `users`         | Usuario (contraseña y/o cuenta de Google) |
+| `trees`         | Árbol genealógico; pertenece a un usuario y tiene una persona raíz |
+| `persons`       | Nodo del árbol: nombre (obligatorio), descripción y foto opcional |
+| `relationships` | `parent` (A es progenitor de B) o `partner` (A y B son pareja) |
+| `tree_shares`   | Árboles compartidos con otros usuarios, con rol `viewer` o `editor` |
+| `messages`      | Mensajes directos entre usuarios |
+
+Reglas que valida la API: máximo dos progenitores por persona, sin ciclos
+(nadie puede ser antepasado de sí mismo), sin parejas duplicadas ni entre progenitor e hijo.
+Los árboles son privados: quien no es propietario ni invitado recibe un 404.
+
+## API
+
+Todas las rutas (salvo registro/login/google/config/health) requieren `Authorization: Bearer <token>`.
+
+### Autenticación
+| Método | Ruta | Cuerpo / notas |
+|---|---|---|
+| POST | `/api/auth/register` | `{ username, password, displayName?, email? }` → `{ token, user }` |
+| POST | `/api/auth/login` | `{ username (o email), password }` → `{ token, user }` |
+| POST | `/api/auth/google` | `{ credential }` (ID token de Google) → `{ token, user }` |
+| GET / PATCH | `/api/auth/me` | Perfil del usuario; PATCH `{ displayName }` |
+
+### Usuarios
+| GET | `/api/users?q=texto` | Busca usuarios (mín. 2 caracteres) |
+|---|---|---|
+
+### Árboles
+| Método | Ruta | Notas |
+|---|---|---|
+| GET | `/api/trees` | `{ owned, shared }` |
+| POST | `/api/trees` | `{ name, description?, startFrom: 'self'\|'other', rootPerson?: { name, description } }` |
+| GET | `/api/trees/:id` | `{ tree, persons, relationships }` (incluye `tree.role`) |
+| PATCH | `/api/trees/:id` | `{ name?, description?, rootPersonId? }` (editor) |
+| DELETE | `/api/trees/:id` | Solo propietario |
+| GET | `/api/trees/:id/shares` | Usuarios con acceso |
+| POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
+| DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
+
+### Personas y relaciones (rol editor o propietario)
+| Método | Ruta | Notas |
+|---|---|---|
+| POST | `/api/trees/:id/persons` | `multipart/form-data` o JSON: `name`, `description?`, `photo?`, `relation?` (`parent`\|`child`\|`partner`\|`sibling`), `relativeId?`, `otherParentId?` |
+| PATCH | `/api/trees/:id/persons/:personId` | `name?`, `description?`, `photo?`, `removePhoto?` |
+| DELETE | `/api/trees/:id/persons/:personId` | Borra también sus relaciones |
+| POST | `/api/trees/:id/relationships` | `{ type: 'parent'\|'partner', personAId, personBId }` |
+| DELETE | `/api/trees/:id/relationships/:relId` | |
+
+`relation` describe lo que la persona nueva **es** de `relativeId`: con `child` se puede indicar
+`otherParentId` (normalmente la pareja), y con `sibling` la nueva persona hereda los progenitores.
+
+### Mensajes
+| Método | Ruta | Notas |
+|---|---|---|
+| GET | `/api/messages/conversations` | Último mensaje y no leídos por conversación |
+| GET | `/api/messages/unread-count` | Total de no leídos |
+| GET | `/api/messages/:userId?before=&limit=` | Historial paginado |
+| POST | `/api/messages/:userId` | `{ body }` |
+| POST | `/api/messages/:userId/read` | Marca como leídos |
+
+### Eventos Socket.IO
+Conexión con `auth: { token }`. El servidor emite:
+`message:new`, `message:read`, `typing`, `tree:changed`, `tree:shared`, `tree:removed`.
+El cliente puede emitir `typing` con `{ to: userId }`.

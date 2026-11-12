@@ -1,0 +1,52 @@
+export const publicUser = (u) =>
+  u && {
+    id: u.id,
+    username: u.username,
+    displayName: u.display_name,
+    avatarUrl: u.avatar_url,
+  };
+
+export const privateUser = (u) =>
+  u && {
+    ...publicUser(u),
+    email: u.email,
+    hasPassword: Boolean(u.password_hash),
+    hasGoogle: Boolean(u.google_id),
+    createdAt: u.created_at,
+  };
+
+export const serializeTree = (t) => ({
+  id: t.id,
+  ownerId: t.owner_id,
+  name: t.name,
+  description: t.description,
+  rootPersonId: t.root_person_id,
+  createdAt: t.created_at,
+  updatedAt: t.updated_at,
+});
+
+export const serializePerson = (p) => ({
+  id: p.id,
+  treeId: p.tree_id,
+  name: p.name,
+  description: p.description,
+  photoUrl: p.photo_url,
+  createdAt: p.created_at,
+  updatedAt: p.updated_at,
+});
+
+export const serializeRelationship = (r) => ({
+  id: r.id,
+  type: r.type,
+  personAId: r.person_a_id,
+  personBId: r.person_b_id,
+});
+
+export const serializeMessage = (m) => ({
+  id: m.id,
+  senderId: m.sender_id,
+  recipientId: m.recipient_id,
+  body: m.body,
+  readAt: m.read_at,
+  createdAt: m.created_at,
+});
