@@ -41,6 +41,21 @@ Tests: `npm test` (usa la base de datos `gentree_test` o `TEST_DATABASE_URL`).
 3. Pon el client ID en `GOOGLE_CLIENT_ID`. El frontend lo obtiene de `GET /api/config`,
    así que no hace falta configurarlo en dos sitios. Si está vacío, el botón de Google no se muestra.
 
+## Despliegue gratuito (Render + Neon + Cloudinary)
+
+1. **Neon** (PostgreSQL): crea un proyecto y copia la *connection string* (`postgresql://...?sslmode=require`).
+2. **Cloudinary** (fotos): en el *Dashboard* copia la **API environment variable**
+   (`cloudinary://<api_key>:<api_secret>@<cloud_name>`).
+3. **Render**: *New → Blueprint* y elige este repositorio. Usa `render.yaml`, que crea el servicio
+   `gentree-api` (plan gratuito, migraciones automáticas al arrancar, `JWT_SECRET` generado).
+   Rellena `DATABASE_URL`, `CLOUDINARY_URL`, `CLIENT_URL` (URL del frontend) y, si lo usas, `GOOGLE_CLIENT_ID`.
+
+En producción las fotos **deben** ir a Cloudinary: el disco de Render se borra en cada reinicio.
+Sin `CLOUDINARY_URL` se guardan en `uploads/` (pensado solo para desarrollo).
+
+El plan gratuito de Render se duerme tras 15 minutos sin tráfico y tarda ~1 minuto en despertar;
+el frontend muestra un aviso mientras tanto. `GET /api/health` sirve como comprobación de estado.
+
 ## Modelo de datos
 
 | Tabla           | Descripción |

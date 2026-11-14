@@ -5,7 +5,8 @@ import { validate } from '../utils/validate.js';
 import { notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
 import { addParent, addPartner, getPersonInTree, linkNewPerson } from '../services/relations.js';
-import { photoUrlFor, removePhoto, uploadPhoto } from '../middleware/upload.js';
+import { uploadPhoto } from '../middleware/upload.js';
+import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
 import { serializePerson, serializeRelationship } from '../utils/serializers.js';
 
@@ -33,12 +34,19 @@ const updateSchema = z.object({
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
 
-/** Ejecuta `fn` y, si falla, borra la foto que multer acaba de guardar. */
+/** Guarda la foto recibida (si la hay) y recuerda su URL para poder limpiarla si algo falla. */
+async function storeUploadedPhoto(req) {
+  if (!req.file) return null;
+  req.storedPhotoUrl = await savePhoto(req.file);
+  return req.storedPhotoUrl;
+}
+
+/** Ejecuta `fn` y, si falla, borra la foto que se acaba de guardar. */
 const cleanupOnError = (fn) => async (req, res) => {
   try {
     await fn(req, res);
   } catch (err) {
-    if (req.file) await removePhoto(photoUrlFor(req.file));
+    if (req.storedPhotoUrl) await removePhoto(req.storedPhotoUrl);
     throw err;
   }
 };
@@ -51,10 +59,11 @@ router.post(
   cleanupOnError(async (req, res) => {
     const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
     const data = validate(createSchema, req.body);
+    const photoUrl = await storeUploadedPhoto(req);
 
     const { person, relationships } = await db.transaction(async (trx) => {
       const [person] = await trx('persons')
-        .insert({ tree_id: tree.id, name: data.name, description: data.description, photo_url: photoUrlFor(req.file) })
+        .insert({ tree_id: tree.id, name: data.name, description: data.description, photo_url: photoUrl })
         .returning('*');
       const relationships = data.relation
         ? await linkNewPerson(trx, tree.id, person.id, data.relation, data.relativeId, { otherParentId: data.otherParentId })
@@ -80,7 +89,7 @@ router.patch(
     const patch = { updated_at: db.fn.now() };
     if (data.name !== undefined) patch.name = data.name;
     if (data.description !== undefined) patch.description = data.description;
-    if (req.file) patch.photo_url = photoUrlFor(req.file);
+    if (req.file) patch.photo_url = await storeUploadedPhoto(req);
     else if (data.removePhoto) patch.photo_url = null;
 
     const [updated] = await db('persons').where({ id: person.id }).update(patch).returning('*');

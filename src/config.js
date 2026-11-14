@@ -19,5 +19,7 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   uploadDir: path.resolve(process.env.UPLOAD_DIR || 'uploads'),
+  // Formato: cloudinary://<api_key>:<api_secret>@<cloud_name>. Vacío = fotos en disco local
+  cloudinaryUrl: env === 'test' ? '' : process.env.CLOUDINARY_URL || '',
   maxPhotoSize: 5 * 1024 * 1024,
 };
