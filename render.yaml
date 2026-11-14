@@ -1,0 +1,29 @@
+# Blueprint de Render: crea el servicio web del backend con su configuración.
+# En Render: New > Blueprint > elige este repositorio.
+services:
+  - type: web
+    name: gentree-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci
+    # Aplica las migraciones pendientes antes de arrancar
+    startCommand: npm run start:prod
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      # Las siguientes se rellenan a mano en el panel de Render (sync: false)
+      - key: DATABASE_URL
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false

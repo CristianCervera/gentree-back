@@ -7,7 +7,7 @@ import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
 import { emitToUser, emitTreeChanged } from '../realtime.js';
 import { publicUser, serializePerson, serializeRelationship, serializeTree } from '../utils/serializers.js';
-import { removePhoto } from '../middleware/upload.js';
+import { removePhoto } from '../services/storage.js';
 import personsRouter from './persons.routes.js';
 
 const router = Router();

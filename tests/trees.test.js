@@ -140,3 +140,14 @@ describe('árboles y personas', () => {
     expect((await api().get('/api/trees/no-es-uuid').set(auth)).status).toBe(404);
   });
 });
+
+describe('storage', () => {
+  it('reconoce solo las fotos de Cloudinary de GenTree', async () => {
+    const { __test } = await import('../src/services/storage.js');
+    const id = __test.cloudinaryPublicId;
+    expect(id('https://res.cloudinary.com/demo/image/upload/v1712345678/gentree/abc-123.jpg')).toBe('gentree/abc-123');
+    expect(id('https://res.cloudinary.com/demo/image/upload/c_limit,w_800/v1/gentree/x.webp')).toBe('gentree/x');
+    expect(id('https://res.cloudinary.com/demo/image/upload/v1/otra/x.jpg')).toBeNull();
+    expect(id('https://lh3.googleusercontent.com/a/foto.jpg')).toBeNull();
+  });
+});

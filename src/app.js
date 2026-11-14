@@ -17,6 +17,7 @@ export function createApp() {
   app.use(express.json({ limit: '100kb' }));
   if (config.env === 'development') app.use(morgan('dev'));
 
+  // Fotos en disco local (solo cuando no se usa Cloudinary)
   app.use('/uploads', express.static(config.uploadDir, { maxAge: '7d', index: false }));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
