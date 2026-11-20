@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { config } from './config.js';
+import { dbStatus } from './db/status.js';
 import authRoutes from './routes/auth.routes.js';
 import usersRoutes from './routes/users.routes.js';
 import treesRoutes from './routes/trees.routes.js';
@@ -20,7 +21,10 @@ export function createApp() {
   // Fotos en disco local (solo cuando no se usa Cloudinary)
   app.use('/uploads', express.static(config.uploadDir, { maxAge: '7d', index: false }));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  // Siempre responde 200 (el proceso está vivo) e informa del estado de la base de datos
+  app.get('/api/health', (_req, res) =>
+    res.json({ ok: true, db: dbStatus.state, ...(dbStatus.error && { dbError: dbStatus.error }) }),
+  );
   app.get('/api/config', (_req, res) => res.json({ googleClientId: config.googleClientId || null }));
   app.use('/api/auth', authRoutes);
   app.use('/api/users', usersRoutes);

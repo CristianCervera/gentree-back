@@ -9,7 +9,7 @@
     "migrate": "knex migrate:latest --knexfile knexfile.js",
     "migrate:rollback": "knex migrate:rollback --knexfile knexfile.js",
     "test": "vitest run",
-    "start:prod": "npm run migrate && node src/index.js"
+    "start:prod": "node src/index.js"
   },
   "repository": {
     "type": "git",

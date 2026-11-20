@@ -83,3 +83,12 @@ describe('preferencias e idioma', () => {
     expect(val.body.error).toBe('The tree name is required');
   });
 });
+
+describe('salud', () => {
+  it('/api/health informa del estado de la base de datos', async () => {
+    const res = await api().get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true });
+    expect(['starting', 'ok', 'error']).toContain(res.body.db);
+  });
+});
