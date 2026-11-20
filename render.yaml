@@ -7,7 +7,7 @@ services:
     plan: free
     region: frankfurt
     buildCommand: npm ci
-    # Aplica las migraciones pendientes antes de arrancar
+    # Arranca el servidor y aplica las migraciones pendientes (ver src/index.js)
     startCommand: npm run start:prod
     healthCheckPath: /api/health
     autoDeploy: true
