@@ -1,7 +1,18 @@
 import 'dotenv/config';
 import path from 'node:path';
+import { parseCloudinaryUrl } from './utils/cloudinaryUrl.js';
 
 const env = process.env.NODE_ENV || 'development';
+
+// El SDK de Cloudinary lee process.env.CLOUDINARY_URL al cargarse y se cae si el valor es incorrecto:
+// lo normalizamos aquí (este módulo se carga antes) y damos un error claro si no tiene arreglo.
+const cloudinary = env === 'test' ? { url: '' } : parseCloudinaryUrl(process.env.CLOUDINARY_URL);
+if (cloudinary.error) {
+  delete process.env.CLOUDINARY_URL;
+  throw new Error(cloudinary.error);
+}
+if (cloudinary.url) process.env.CLOUDINARY_URL = cloudinary.url;
+else delete process.env.CLOUDINARY_URL;
 
 if (env === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'cambia-este-secreto')) {
   throw new Error('JWT_SECRET debe configurarse en producción');
@@ -20,6 +31,6 @@ export const config = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   uploadDir: path.resolve(process.env.UPLOAD_DIR || 'uploads'),
   // Formato: cloudinary://<api_key>:<api_secret>@<cloud_name>. Vacío = fotos en disco local
-  cloudinaryUrl: env === 'test' ? '' : process.env.CLOUDINARY_URL || '',
+  cloudinaryUrl: cloudinary.url,
   maxPhotoSize: 5 * 1024 * 1024,
 };

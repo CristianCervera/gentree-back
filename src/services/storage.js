@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { config } from '../config.js'; // debe ir antes que el SDK: normaliza CLOUDINARY_URL
 import { v2 as cloudinary } from 'cloudinary';
-import { config } from '../config.js';
 
 /**
  * Almacenamiento de fotos.
