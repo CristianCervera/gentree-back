@@ -9,6 +9,7 @@ import { emitToUser, emitTreeChanged } from '../realtime.js';
 import { publicUser, serializePerson, serializeRelationship, serializeTree } from '../utils/serializers.js';
 import { removePhoto } from '../services/storage.js';
 import personsRouter from './persons.routes.js';
+import { splitFullName } from '../utils/names.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -23,6 +24,8 @@ const createSchema = treeSchema.extend({
   rootPerson: z
     .object({
       name: z.string().trim().min(1, 'El nombre de la persona es obligatorio').max(120),
+      firstSurname: z.string().trim().max(80).optional(),
+      secondSurname: z.string().trim().max(80).optional(),
       description: z.string().trim().max(2000).optional().default(''),
     })
     .optional(),
@@ -67,10 +70,20 @@ router.post('/', async (req, res) => {
     const [tree] = await trx('trees')
       .insert({ owner_id: req.user.id, name: data.name, description: data.description })
       .returning('*');
-    const root =
-      data.startFrom === 'self'
-        ? { name: req.user.display_name, description: data.rootPerson?.description || '', photo_url: req.user.avatar_url }
-        : { name: data.rootPerson.name, description: data.rootPerson.description, photo_url: null };
+    // Desde uno mismo se usa el nombre de la cuenta. Si no llegan los apellidos por separado,
+    // se deducen del nombre completo ("Ana García López" → Ana / García / López).
+    const base = data.startFrom === 'self' ? { name: req.user.display_name, ...data.rootPerson } : data.rootPerson;
+    const n =
+      base.firstSurname !== undefined || base.secondSurname !== undefined
+        ? { name: base.name, firstSurname: base.firstSurname ?? '', secondSurname: base.secondSurname ?? '' }
+        : splitFullName(base.name);
+    const root = {
+      name: n.name || base.name,
+      first_surname: n.firstSurname,
+      second_surname: n.secondSurname,
+      description: data.rootPerson?.description || '',
+      photo_url: data.startFrom === 'self' ? req.user.avatar_url : null,
+    };
     const [person] = await trx('persons').insert({ ...root, tree_id: tree.id }).returning('*');
     const [updated] = await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id }).returning('*');
     return updated;

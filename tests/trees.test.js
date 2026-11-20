@@ -19,7 +19,7 @@ describe('árboles y personas', () => {
     const full = await api().get(`/api/trees/${tree.id}`).set(auth);
     expect(full.body.tree.role).toBe('owner');
     expect(full.body.persons).toHaveLength(1);
-    expect(full.body.persons[0].name).toBe('Ana García');
+    expect(full.body.persons[0]).toMatchObject({ name: 'Ana', firstSurname: 'García', secondSurname: '' });
     expect(full.body.tree.rootPersonId).toBe(full.body.persons[0].id);
     expect(full.body.tree.owner.id).toBe(user.id);
   });
@@ -28,9 +28,13 @@ describe('árboles y personas', () => {
     const { auth } = await registerUser();
     const bad = await api().post('/api/trees').set(auth).send({ name: 'X', startFrom: 'other' });
     expect(bad.status).toBe(400);
-    const tree = await createTree(auth, { name: 'Abuelos', startFrom: 'other', rootPerson: { name: 'Abuelo Juan', description: 'Herrero' } });
+    const tree = await createTree(auth, {
+      name: 'Abuelos',
+      startFrom: 'other',
+      rootPerson: { name: 'Juan', firstSurname: 'de la Fuente', secondSurname: 'Ruiz', description: 'Herrero' },
+    });
     const full = await api().get(`/api/trees/${tree.id}`).set(auth);
-    expect(full.body.persons[0]).toMatchObject({ name: 'Abuelo Juan', description: 'Herrero' });
+    expect(full.body.persons[0]).toMatchObject({ name: 'Juan', firstSurname: 'de la Fuente', secondSurname: 'Ruiz', description: 'Herrero' });
   });
 
   it('añade padres, hijos, parejas y hermanos con sus reglas', async () => {
@@ -149,5 +153,35 @@ describe('storage', () => {
     expect(id('https://res.cloudinary.com/demo/image/upload/c_limit,w_800/v1/gentree/x.webp')).toBe('gentree/x');
     expect(id('https://res.cloudinary.com/demo/image/upload/v1/otra/x.jpg')).toBeNull();
     expect(id('https://lh3.googleusercontent.com/a/foto.jpg')).toBeNull();
+  });
+});
+
+describe('apellidos', () => {
+  it('hereda los apellidos al crear familiares si no se indican', async () => {
+    const { auth } = await registerUser({ displayName: 'Ana García López' });
+    const tree = await createTree(auth);
+    const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
+    expect(root).toMatchObject({ name: 'Ana', firstSurname: 'García', secondSurname: 'López' });
+
+    const p1 = (await addPerson(auth, tree.id, { name: 'José', relation: 'parent', relativeId: root.id })).body.person;
+    expect(p1).toMatchObject({ firstSurname: 'García', secondSurname: '' });
+    const p2 = (await addPerson(auth, tree.id, { name: 'Carmen', relation: 'parent', relativeId: root.id })).body.person;
+    expect(p2).toMatchObject({ firstSurname: 'López', secondSurname: '' });
+
+    const sib = (await addPerson(auth, tree.id, { name: 'Luis', relation: 'sibling', relativeId: root.id })).body.person;
+    expect(sib).toMatchObject({ firstSurname: 'García', secondSurname: 'López' });
+
+    const partner = (await addPerson(auth, tree.id, { name: 'Marcos', firstSurname: 'Ruiz', secondSurname: 'Sanz', relation: 'partner', relativeId: root.id })).body.person;
+    const kid = (await addPerson(auth, tree.id, { name: 'Lucía', relation: 'child', relativeId: partner.id, otherParentId: root.id })).body.person;
+    expect(kid).toMatchObject({ firstSurname: 'Ruiz', secondSurname: 'García' });
+
+    // Los apellidos enviados explícitamente mandan sobre la herencia
+    const custom = (await addPerson(auth, tree.id, { name: 'Pablo', firstSurname: 'Otro', secondSurname: '', relation: 'sibling', relativeId: root.id })).body.person;
+    expect(custom).toMatchObject({ firstSurname: 'Otro', secondSurname: '' });
+
+    const upd = await api().patch(`/api/trees/${tree.id}/persons/${kid.id}`).set(auth).send({ secondSurname: 'Gómez' });
+    expect(upd.body.person).toMatchObject({ name: 'Lucía', firstSurname: 'Ruiz', secondSurname: 'Gómez' });
+    const tooLong = await api().patch(`/api/trees/${tree.id}/persons/${kid.id}`).set(auth).send({ firstSurname: 'x'.repeat(81) });
+    expect(tooLong.status).toBe(400);
   });
 });

@@ -62,7 +62,7 @@ el frontend muestra un aviso mientras tanto. `GET /api/health` sirve como compro
 |-----------------|-------------|
 | `users`         | Usuario (contraseña y/o cuenta de Google) y sus preferencias `locale` (`es`/`en`) y `theme` (`light`/`dark`/`system`) |
 | `trees`         | Árbol genealógico; pertenece a un usuario y tiene una persona raíz |
-| `persons`       | Nodo del árbol: nombre (obligatorio), descripción y foto opcional |
+| `persons`       | Nodo del árbol: nombre (obligatorio), primer y segundo apellido, descripción y foto opcional |
 | `relationships` | `parent` (A es progenitor de B) o `partner` (A y B son pareja) |
 | `tree_shares`   | Árboles compartidos con otros usuarios, con rol `viewer` o `editor` |
 | `messages`      | Mensajes directos entre usuarios |
@@ -107,11 +107,16 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 ### Personas y relaciones (rol editor o propietario)
 | Método | Ruta | Notas |
 |---|---|---|
-| POST | `/api/trees/:id/persons` | `multipart/form-data` o JSON: `name`, `description?`, `photo?`, `relation?` (`parent`\|`child`\|`partner`\|`sibling`), `relativeId?`, `otherParentId?` |
-| PATCH | `/api/trees/:id/persons/:personId` | `name?`, `description?`, `photo?`, `removePhoto?` |
+| POST | `/api/trees/:id/persons` | `multipart/form-data` o JSON: `name`, `firstSurname?`, `secondSurname?`, `description?`, `photo?`, `relation?` (`parent`\|`child`\|`partner`\|`sibling`), `relativeId?`, `otherParentId?` |
+| PATCH | `/api/trees/:id/persons/:personId` | `name?`, `firstSurname?`, `secondSurname?`, `description?`, `photo?`, `removePhoto?` |
 | DELETE | `/api/trees/:id/persons/:personId` | Borra también sus relaciones |
 | POST | `/api/trees/:id/relationships` | `{ type: 'parent'\|'partner', personAId, personBId }` |
 | DELETE | `/api/trees/:id/relationships/:relId` | |
+
+Si se crea un familiar sin enviar `firstSurname` ni `secondSurname`, los apellidos se **heredan**
+(hijo/a: primer apellido de `relativeId` y de `otherParentId`; hermano/a: los mismos; progenitor: el
+apellido de `relativeId` que aún no aporta ningún progenitor). La migración `person_surnames` separó
+los nombres que ya existían con una heurística ("Ana García López" → Ana / García / López).
 
 `relation` describe lo que la persona nueva **es** de `relativeId`: con `child` se puede indicar
 `otherParentId` (normalmente la pareja), y con `sibling` la nueva persona hereda los progenitores.
