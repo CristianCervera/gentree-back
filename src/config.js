@@ -5,14 +5,16 @@ import { parseCloudinaryUrl } from './utils/cloudinaryUrl.js';
 const env = process.env.NODE_ENV || 'development';
 
 // El SDK de Cloudinary lee process.env.CLOUDINARY_URL al cargarse y se cae si el valor es incorrecto:
-// lo normalizamos aquí (este módulo se carga antes) y damos un error claro si no tiene arreglo.
+// lo normalizamos aquí (este módulo se carga antes). Si no tiene arreglo, el servidor arranca igual
+// y solo se desactiva la subida de fotos, con un aviso claro en el log.
 const cloudinary = env === 'test' ? { url: '' } : parseCloudinaryUrl(process.env.CLOUDINARY_URL);
-if (cloudinary.error) {
-  delete process.env.CLOUDINARY_URL;
-  throw new Error(cloudinary.error);
-}
 if (cloudinary.url) process.env.CLOUDINARY_URL = cloudinary.url;
 else delete process.env.CLOUDINARY_URL;
+if (cloudinary.error) {
+  console.error(`⚠️  CLOUDINARY_URL no es válida: ${cloudinary.error}. La subida de fotos queda desactivada.`);
+} else if (env === 'production' && !cloudinary.url) {
+  console.error('⚠️  Falta CLOUDINARY_URL: la subida de fotos queda desactivada (el disco del servidor no es persistente).');
+}
 
 if (env === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'cambia-este-secreto')) {
   throw new Error('JWT_SECRET debe configurarse en producción');
@@ -32,5 +34,7 @@ export const config = {
   uploadDir: path.resolve(process.env.UPLOAD_DIR || 'uploads'),
   // Formato: cloudinary://<api_key>:<api_secret>@<cloud_name>. Vacío = fotos en disco local
   cloudinaryUrl: cloudinary.url,
+  // En producción no se guardan fotos en disco: sin Cloudinary válido, las subidas se rechazan
+  photosEnabled: Boolean(cloudinary.url) || env !== 'production',
   maxPhotoSize: 5 * 1024 * 1024,
 };

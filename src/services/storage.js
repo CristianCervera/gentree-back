@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js'; // debe ir antes que el SDK: normaliza CLOUDINARY_URL
+import { HttpError } from '../utils/httpError.js';
 import { v2 as cloudinary } from 'cloudinary';
 
 /**
@@ -25,6 +26,9 @@ if (useCloudinary) {
 /** Guarda una foto (archivo de multer en memoria) y devuelve su URL pública. */
 export async function savePhoto(file) {
   if (!file) return null;
+  if (!config.photosEnabled) {
+    throw new HttpError(503, 'La subida de fotos no está disponible: falta configurar Cloudinary en el servidor');
+  }
   if (useCloudinary) {
     const result = await new Promise((resolve, reject) => {
       cloudinary.uploader

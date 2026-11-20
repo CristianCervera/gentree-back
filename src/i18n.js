@@ -61,6 +61,8 @@ const en = {
   'Usuario no válido': 'Invalid user',
   'Usuario o contraseña incorrectos': 'Incorrect username or password',
   'Árbol no encontrado': 'Tree not found',
+  'La subida de fotos no está disponible: falta configurar Cloudinary en el servidor':
+    'Photo uploads are unavailable: Cloudinary is not configured on the server',
 };
 
 const dictionaries = { en };
