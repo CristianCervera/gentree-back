@@ -9,19 +9,26 @@ import { uploadPhoto } from '../middleware/upload.js';
 import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
 import { serializePerson, serializeRelationship } from '../utils/serializers.js';
+import { suggestSurnames } from '../utils/names.js';
 
 // Montado en /api/trees/:treeId
 const router = Router({ mergeParams: true });
 
 const emptyToUndef = (v) => (v === '' || v === null ? undefined : v);
 
+const surname = z.string().trim().max(80, 'Los apellidos no pueden superar 80 caracteres');
+
 const personFields = {
   name: z.string().trim().min(1, 'El nombre es obligatorio').max(120, 'El nombre no puede superar 120 caracteres'),
+  firstSurname: surname,
+  secondSurname: surname,
   description: z.string().trim().max(2000, 'La descripción no puede superar 2000 caracteres'),
 };
 
 const createSchema = z.object({
   name: personFields.name,
+  firstSurname: personFields.firstSurname.optional(),
+  secondSurname: personFields.secondSurname.optional(),
   description: personFields.description.optional().default(''),
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
@@ -30,6 +37,8 @@ const createSchema = z.object({
 
 const updateSchema = z.object({
   name: personFields.name.optional(),
+  firstSurname: personFields.firstSurname.optional(),
+  secondSurname: personFields.secondSurname.optional(),
   description: personFields.description.optional(),
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
@@ -51,6 +60,31 @@ const cleanupOnError = (fn) => async (req, res) => {
   }
 };
 
+const toNames = (p) => p && { firstSurname: p.first_surname, secondSurname: p.second_surname };
+
+/**
+ * Apellidos de la persona nueva: los enviados o, si no se envía ninguno y se crea como familiar
+ * de alguien, los heredados según la relación (ver utils/names.js).
+ */
+async function resolveSurnames(trx, treeId, data) {
+  if (data.firstSurname !== undefined || data.secondSurname !== undefined || !data.relation || !data.relativeId) {
+    return { firstSurname: data.firstSurname ?? '', secondSurname: data.secondSurname ?? '' };
+  }
+  const inTree = (id) => trx('persons').where({ id, tree_id: treeId }).first();
+  const relative = await inTree(data.relativeId);
+  const otherParent = data.otherParentId ? await inTree(data.otherParentId) : null;
+  const parents = await trx('relationships as r')
+    .join('persons as p', 'p.id', 'r.person_a_id')
+    .where({ 'r.type': 'parent', 'r.person_b_id': data.relativeId })
+    .select('p.first_surname', 'p.second_surname');
+  return suggestSurnames({
+    relation: data.relation,
+    relative: toNames(relative),
+    otherParent: toNames(otherParent),
+    parents: parents.map(toNames),
+  });
+}
+
 const touchTree = (trx, treeId) => trx('trees').where({ id: treeId }).update({ updated_at: trx.fn.now() });
 
 router.post(
@@ -62,8 +96,16 @@ router.post(
     const photoUrl = await storeUploadedPhoto(req);
 
     const { person, relationships } = await db.transaction(async (trx) => {
+      const surnames = await resolveSurnames(trx, tree.id, data);
       const [person] = await trx('persons')
-        .insert({ tree_id: tree.id, name: data.name, description: data.description, photo_url: photoUrl })
+        .insert({
+          tree_id: tree.id,
+          name: data.name,
+          first_surname: surnames.firstSurname,
+          second_surname: surnames.secondSurname,
+          description: data.description,
+          photo_url: photoUrl,
+        })
         .returning('*');
       const relationships = data.relation
         ? await linkNewPerson(trx, tree.id, person.id, data.relation, data.relativeId, { otherParentId: data.otherParentId })
@@ -88,6 +130,8 @@ router.patch(
 
     const patch = { updated_at: db.fn.now() };
     if (data.name !== undefined) patch.name = data.name;
+    if (data.firstSurname !== undefined) patch.first_surname = data.firstSurname;
+    if (data.secondSurname !== undefined) patch.second_surname = data.secondSurname;
     if (data.description !== undefined) patch.description = data.description;
     if (req.file) patch.photo_url = await storeUploadedPhoto(req);
     else if (data.removePhoto) patch.photo_url = null;

@@ -30,6 +30,8 @@ export const serializePerson = (p) => ({
   id: p.id,
   treeId: p.tree_id,
   name: p.name,
+  firstSurname: p.first_surname ?? '',
+  secondSurname: p.second_surname ?? '',
   description: p.description,
   photoUrl: p.photo_url,
   createdAt: p.created_at,
