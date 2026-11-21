@@ -8,6 +8,7 @@ import authRoutes from './routes/auth.routes.js';
 import usersRoutes from './routes/users.routes.js';
 import treesRoutes from './routes/trees.routes.js';
 import messagesRoutes from './routes/messages.routes.js';
+import adminRoutes from './routes/admin.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 export function createApp() {
@@ -30,6 +31,7 @@ export function createApp() {
   app.use('/api/users', usersRoutes);
   app.use('/api/trees', treesRoutes);
   app.use('/api/messages', messagesRoutes);
+  app.use('/api/admin', adminRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

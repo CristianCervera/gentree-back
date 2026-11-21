@@ -127,7 +127,7 @@ router.post(
   '/persons',
   uploadPhoto,
   cleanupOnError(async (req, res) => {
-    const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+    const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
     const data = validate(createSchema, req.body);
     const life = lifeDates(data); // valida antes de guardar nada
     const photoUrl = await storeUploadedPhoto(req);
@@ -165,7 +165,7 @@ router.patch(
   '/persons/:personId',
   uploadPhoto,
   cleanupOnError(async (req, res) => {
-    const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+    const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
     const person = await getPersonInTree(db, tree.id, req.params.personId);
     const data = validate(updateSchema, req.body);
 
@@ -198,7 +198,7 @@ router.patch(
 );
 
 router.delete('/persons/:personId', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const person = await getPersonInTree(db, tree.id, req.params.personId);
   await db('persons').where({ id: person.id }).del(); // las relaciones se borran en cascada
   await removePhoto(person.photo_url);
@@ -216,7 +216,7 @@ const relSchema = z.object({
 });
 
 router.post('/relationships', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const data = validate(relSchema, req.body);
   const rel = await db.transaction(async (trx) => {
     await getPersonInTree(trx, tree.id, data.personAId);
@@ -233,7 +233,7 @@ router.post('/relationships', async (req, res) => {
 });
 
 router.delete('/relationships/:relId', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const deleted = await db('relationships').where({ id: req.params.relId, tree_id: tree.id }).del();
   if (!deleted) throw notFound('Relación no encontrada');
   await touchTree(db, tree.id);
