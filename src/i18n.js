@@ -64,6 +64,9 @@ const en = {
   'Sexo no válido': 'Invalid sex',
   'Fecha de nacimiento no válida': 'Invalid date of birth',
   'La fecha de nacimiento no puede ser futura': 'The date of birth cannot be in the future',
+  'Fecha de fallecimiento no válida': 'Invalid date of death',
+  'La fecha de fallecimiento no puede ser futura': 'The date of death cannot be in the future',
+  'La fecha de fallecimiento no puede ser anterior al nacimiento': 'The date of death cannot be earlier than the date of birth',
   'La base de datos no está disponible en este momento, inténtalo en unos minutos':
     'The database is not available right now, please try again in a few minutes',
   'Los apellidos no pueden superar 80 caracteres': 'Surnames cannot exceed 80 characters',
