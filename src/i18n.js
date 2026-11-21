@@ -61,6 +61,9 @@ const en = {
   'Usuario no válido': 'Invalid user',
   'Usuario o contraseña incorrectos': 'Incorrect username or password',
   'Árbol no encontrado': 'Tree not found',
+  'Sexo no válido': 'Invalid sex',
+  'Fecha de nacimiento no válida': 'Invalid date of birth',
+  'La fecha de nacimiento no puede ser futura': 'The date of birth cannot be in the future',
   'La base de datos no está disponible en este momento, inténtalo en unos minutos':
     'The database is not available right now, please try again in a few minutes',
   'Los apellidos no pueden superar 80 caracteres': 'Surnames cannot exceed 80 characters',

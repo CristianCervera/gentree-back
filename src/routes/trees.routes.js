@@ -26,6 +26,11 @@ const createSchema = treeSchema.extend({
       name: z.string().trim().min(1, 'El nombre de la persona es obligatorio').max(120),
       firstSurname: z.string().trim().max(80).optional(),
       secondSurname: z.string().trim().max(80).optional(),
+      sex: z.preprocess((v) => (v === '' ? null : v), z.enum(['female', 'male', 'other']).nullable().optional()),
+      birthDate: z.preprocess(
+        (v) => (v === '' ? null : v),
+        z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de nacimiento no válida').nullable().optional(),
+      ),
       description: z.string().trim().max(2000).optional().default(''),
     })
     .optional(),
@@ -81,6 +86,8 @@ router.post('/', async (req, res) => {
       name: n.name || base.name,
       first_surname: n.firstSurname,
       second_surname: n.secondSurname,
+      sex: data.rootPerson?.sex ?? null,
+      birth_date: data.rootPerson?.birthDate ?? null,
       description: data.rootPerson?.description || '',
       photo_url: data.startFrom === 'self' ? req.user.avatar_url : null,
     };

@@ -17,6 +17,18 @@ const router = Router({ mergeParams: true });
 const emptyToUndef = (v) => (v === '' || v === null ? undefined : v);
 
 const surname = z.string().trim().max(80, 'Los apellidos no pueden superar 80 caracteres');
+const emptyToNull = (v) => (v === '' || v === 'null' ? null : v);
+const today = () => new Date().toISOString().slice(0, 10);
+const sexField = z.preprocess(emptyToNull, z.enum(['female', 'male', 'other'], 'Sexo no válido').nullable());
+const birthDateField = z.preprocess(
+  emptyToNull,
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de nacimiento no válida')
+    .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), 'Fecha de nacimiento no válida')
+    .refine((d) => d <= today(), 'La fecha de nacimiento no puede ser futura')
+    .nullable(),
+);
 
 const personFields = {
   name: z.string().trim().min(1, 'El nombre es obligatorio').max(120, 'El nombre no puede superar 120 caracteres'),
@@ -29,6 +41,8 @@ const createSchema = z.object({
   name: personFields.name,
   firstSurname: personFields.firstSurname.optional(),
   secondSurname: personFields.secondSurname.optional(),
+  sex: sexField.optional(),
+  birthDate: birthDateField.optional(),
   description: personFields.description.optional().default(''),
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
@@ -39,6 +53,8 @@ const updateSchema = z.object({
   name: personFields.name.optional(),
   firstSurname: personFields.firstSurname.optional(),
   secondSurname: personFields.secondSurname.optional(),
+  sex: sexField.optional(),
+  birthDate: birthDateField.optional(),
   description: personFields.description.optional(),
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
@@ -60,7 +76,7 @@ const cleanupOnError = (fn) => async (req, res) => {
   }
 };
 
-const toNames = (p) => p && { firstSurname: p.first_surname, secondSurname: p.second_surname };
+const toNames = (p) => p && { firstSurname: p.first_surname, secondSurname: p.second_surname, sex: p.sex };
 
 /**
  * Apellidos de la persona nueva: los enviados o, si no se envía ninguno y se crea como familiar
@@ -76,12 +92,13 @@ async function resolveSurnames(trx, treeId, data) {
   const parents = await trx('relationships as r')
     .join('persons as p', 'p.id', 'r.person_a_id')
     .where({ 'r.type': 'parent', 'r.person_b_id': data.relativeId })
-    .select('p.first_surname', 'p.second_surname');
+    .select('p.first_surname', 'p.second_surname', 'p.sex');
   return suggestSurnames({
     relation: data.relation,
     relative: toNames(relative),
     otherParent: toNames(otherParent),
     parents: parents.map(toNames),
+    sex: data.sex ?? null,
   });
 }
 
@@ -103,6 +120,8 @@ router.post(
           name: data.name,
           first_surname: surnames.firstSurname,
           second_surname: surnames.secondSurname,
+          sex: data.sex ?? null,
+          birth_date: data.birthDate ?? null,
           description: data.description,
           photo_url: photoUrl,
         })
@@ -132,6 +151,8 @@ router.patch(
     if (data.name !== undefined) patch.name = data.name;
     if (data.firstSurname !== undefined) patch.first_surname = data.firstSurname;
     if (data.secondSurname !== undefined) patch.second_surname = data.secondSurname;
+    if (data.sex !== undefined) patch.sex = data.sex;
+    if (data.birthDate !== undefined) patch.birth_date = data.birthDate;
     if (data.description !== undefined) patch.description = data.description;
     if (req.file) patch.photo_url = await storeUploadedPhoto(req);
     else if (data.removePhoto) patch.photo_url = null;

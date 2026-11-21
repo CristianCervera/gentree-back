@@ -185,3 +185,40 @@ describe('apellidos', () => {
     expect(tooLong.status).toBe(400);
   });
 });
+
+describe('sexo y fecha de nacimiento', () => {
+  it('se guardan, se editan y se validan', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const p = (await addPerson(auth, tree.id, { name: 'Lucía', sex: 'female', birthDate: '1990-03-12' })).body.person;
+    expect(p).toMatchObject({ sex: 'female', birthDate: '1990-03-12' });
+    const full = await api().get(`/api/trees/${tree.id}`).set(auth);
+    expect(full.body.persons.find((x) => x.id === p.id)).toMatchObject({ sex: 'female', birthDate: '1990-03-12' });
+
+    const upd = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send({ sex: '', birthDate: '' });
+    expect(upd.body.person).toMatchObject({ sex: null, birthDate: null });
+    // multipart: llegan como texto
+    const mp = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).field('sex', 'male').field('birthDate', '2000-02-29');
+    expect(mp.body.person).toMatchObject({ sex: 'male', birthDate: '2000-02-29' });
+
+    for (const bad of [{ sex: 'x' }, { birthDate: '2999-01-01' }, { birthDate: '2023-02-30' }, { birthDate: '12/03/1990' }]) {
+      expect((await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+  });
+
+  it('la herencia de apellidos tiene en cuenta el sexo', async () => {
+    const { auth } = await registerUser({ displayName: 'Ana García López' });
+    const tree = await createTree(auth);
+    const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
+    // Madre añadida primero: recibe el segundo apellido
+    const mom = (await addPerson(auth, tree.id, { name: 'Carmen', sex: 'female', relation: 'parent', relativeId: root.id })).body.person;
+    expect(mom.firstSurname).toBe('López');
+    const dad = (await addPerson(auth, tree.id, { name: 'José', sex: 'male', relation: 'parent', relativeId: root.id })).body.person;
+    expect(dad.firstSurname).toBe('García');
+    // Hijo añadido desde la madre con el padre como otro progenitor: primero el del padre
+    await api().patch(`/api/trees/${tree.id}/persons/${root.id}`).set(auth).send({ sex: 'female' });
+    const husband = (await addPerson(auth, tree.id, { name: 'Marcos', firstSurname: 'Ruiz', sex: 'male', relation: 'partner', relativeId: root.id })).body.person;
+    const kid = (await addPerson(auth, tree.id, { name: 'Lucía', relation: 'child', relativeId: root.id, otherParentId: husband.id })).body.person;
+    expect(kid).toMatchObject({ firstSurname: 'Ruiz', secondSurname: 'García' });
+  });
+});
