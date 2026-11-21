@@ -28,25 +28,33 @@ export function splitFullName(full) {
 export const fullName = (p) => [p.name, p.first_surname ?? p.firstSurname, p.second_surname ?? p.secondSurname].filter(Boolean).join(' ');
 
 /**
- * Apellidos sugeridos para una persona nueva según su relación con otra existente:
- * - hijo/a: primer apellido de cada progenitor (el de la persona elegida primero).
+ * Apellidos sugeridos para una persona nueva según su relación con otra existente
+ * (norma española: primer apellido del padre y, después, el de la madre):
+ * - hijo/a: primer apellido de cada progenitor; si se sabe quién es el padre y quién la madre,
+ *   primero el del padre. Si no, primero el de la persona desde la que se añade.
  * - hermano/a: los mismos apellidos.
- * - progenitor: el apellido de la persona que aún no aporta ningún progenitor.
+ * - progenitor: si es hombre, el primer apellido de la persona; si es mujer, el segundo.
+ *   Sin sexo indicado, el apellido que aún no aporte ningún otro progenitor.
  * - pareja: ninguno.
- * `relative`, `otherParent` y `parents` usan las claves firstSurname/secondSurname.
+ * Las personas usan las claves firstSurname, secondSurname y sex ('female' | 'male' | 'other').
  */
-export function suggestSurnames({ relation, relative, otherParent = null, parents = [] }) {
+export function suggestSurnames({ relation, relative, otherParent = null, parents = [], sex = null }) {
   const none = { firstSurname: '', secondSurname: '' };
   if (!relative) return none;
   switch (relation) {
-    case 'child':
-      return { firstSurname: relative.firstSurname || '', secondSurname: otherParent?.firstSurname || '' };
+    case 'child': {
+      let [first, second] = [relative.firstSurname || '', otherParent?.firstSurname || ''];
+      if (otherParent && relative.sex === 'female' && otherParent.sex === 'male') [first, second] = [second, first];
+      return { firstSurname: first, secondSurname: second };
+    }
     case 'sibling':
       return { firstSurname: relative.firstSurname || '', secondSurname: relative.secondSurname || '' };
     case 'parent': {
+      if (sex === 'male' && relative.firstSurname) return { firstSurname: relative.firstSurname, secondSurname: '' };
+      if (sex === 'female' && relative.secondSurname) return { firstSurname: relative.secondSurname, secondSurname: '' };
       const used = new Set(parents.map((p) => (p.firstSurname || '').toLowerCase()).filter(Boolean));
       const candidates = [relative.firstSurname, relative.secondSurname].filter(Boolean);
-      return { firstSurname: candidates.find((s) => !used.has(s.toLowerCase())) || '', secondSurname: '' };
+      return { firstSurname: candidates.find((x) => !used.has(x.toLowerCase())) || '', secondSurname: '' };
     }
     default:
       return none;

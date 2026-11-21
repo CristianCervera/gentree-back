@@ -37,3 +37,16 @@ describe('suggestSurnames', () => {
     expect(fullName({ name: 'Ana', first_surname: 'García', second_surname: '' })).toBe('Ana García');
   });
 });
+
+describe('suggestSurnames con sexo', () => {
+  const ana = { firstSurname: 'García', secondSurname: 'López', sex: 'female' };
+  it('progenitor: padre → primer apellido, madre → segundo', () => {
+    expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'male' }).firstSurname).toBe('García');
+    expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'female' }).firstSurname).toBe('López');
+    expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'other', parents: [{ firstSurname: 'García' }] }).firstSurname).toBe('López');
+  });
+  it('hijo: primero el apellido del padre aunque se añada desde la madre', () => {
+    expect(suggestSurnames({ relation: 'child', relative: ana, otherParent: { firstSurname: 'Ruiz', sex: 'male' } })).toEqual({ firstSurname: 'Ruiz', secondSurname: 'García' });
+    expect(suggestSurnames({ relation: 'child', relative: { ...ana, sex: null }, otherParent: { firstSurname: 'Ruiz' } })).toEqual({ firstSurname: 'García', secondSurname: 'Ruiz' });
+  });
+});
