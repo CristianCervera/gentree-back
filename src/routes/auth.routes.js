@@ -7,7 +7,7 @@ import { config } from '../config.js';
 import { validate } from '../utils/validate.js';
 import { signToken } from '../utils/token.js';
 import { privateUser } from '../utils/serializers.js';
-import { conflict, HttpError, unauthorized } from '../utils/httpError.js';
+import { badRequest, conflict, forbidden, HttpError, unauthorized } from '../utils/httpError.js';
 import { LOCALES } from '../i18n.js';
 import { requireAuth } from '../middleware/auth.js';
 import { verifyGoogleCredential } from '../services/google.js';
@@ -48,6 +48,15 @@ const loginSchema = z.object({
 
 const session = (user) => ({ token: signToken(user), user: privateUser(user) });
 
+/** Comprueba que la cuenta no esté desactivada y anota el último acceso. */
+async function startSession(user) {
+  if (user.disabled) throw forbidden('Tu cuenta está desactivada. Contacta con la administración.');
+  const [updated] = await db('users').where({ id: user.id }).update({ last_login_at: db.fn.now() }).returning('*');
+  return session(updated);
+}
+
+export const passwordSchema = z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128);
+
 router.post('/register', authLimiter, async (req, res) => {
   const data = validate(registerSchema, req.body);
   const email = data.email ? data.email.toLowerCase() : null;
@@ -68,7 +77,7 @@ router.post('/register', authLimiter, async (req, res) => {
       ...(data.theme && { theme: data.theme }),
     })
     .returning('*');
-  res.status(201).json(session(user));
+  res.status(201).json(await startSession(user));
 });
 
 router.post('/login', authLimiter, async (req, res) => {
@@ -79,7 +88,7 @@ router.post('/login', authLimiter, async (req, res) => {
     .first();
   const ok = user?.password_hash && (await bcrypt.compare(password, user.password_hash));
   if (!ok) throw unauthorized('Usuario o contraseña incorrectos');
-  res.json(session(user));
+  res.json(await startSession(user));
 });
 
 async function uniqueUsername(base) {
@@ -124,11 +133,31 @@ router.post('/google', authLimiter, async (req, res) => {
       })
       .returning('*');
   }
-  res.json(session(user));
+  res.json(await startSession(user));
 });
 
-router.get('/me', requireAuth, (req, res) => {
+router.get('/me', requireAuth, async (req, res) => {
+  // Al recuperar la sesión también cuenta como acceso (como mucho, una vez por hora)
+  const last = req.user.last_login_at ? new Date(req.user.last_login_at).getTime() : 0;
+  if (Date.now() - last > 3600_000) await db('users').where({ id: req.user.id }).update({ last_login_at: db.fn.now() });
   res.json({ user: privateUser(req.user) });
+});
+
+/** Cambia la contraseña. Pide la actual si la cuenta ya tiene una (las de solo Google no). */
+router.post('/password', requireAuth, authLimiter, async (req, res) => {
+  const { currentPassword, newPassword } = validate(
+    z.object({ currentPassword: z.string().optional(), newPassword: passwordSchema }),
+    req.body,
+  );
+  if (req.user.password_hash) {
+    const ok = currentPassword && (await bcrypt.compare(currentPassword, req.user.password_hash));
+    if (!ok) throw badRequest('La contraseña actual no es correcta');
+  }
+  const [user] = await db('users')
+    .where({ id: req.user.id })
+    .update({ password_hash: await bcrypt.hash(newPassword, 10), updated_at: db.fn.now() })
+    .returning('*');
+  res.json({ user: privateUser(user) });
 });
 
 /** Actualiza el perfil y las preferencias (idioma y tema) del usuario. */

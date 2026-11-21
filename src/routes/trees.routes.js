@@ -100,7 +100,7 @@ router.post('/', async (req, res) => {
 
 /** Árbol completo: datos, personas, relaciones y rol del usuario. */
 router.get('/:treeId', async (req, res) => {
-  const { tree, role } = await getTreeAccess(req.params.treeId, req.user.id);
+  const { tree, role } = await getTreeAccess(req.params.treeId, req.user);
   const [persons, relationships, owner] = await Promise.all([
     db('persons').where({ tree_id: tree.id }).orderBy('created_at'),
     db('relationships').where({ tree_id: tree.id }).orderBy('created_at'),
@@ -114,7 +114,7 @@ router.get('/:treeId', async (req, res) => {
 });
 
 router.patch('/:treeId', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const data = validate(
     treeSchema.partial().extend({ rootPersonId: z.uuid().nullable().optional() }),
     req.body,
@@ -135,7 +135,7 @@ router.patch('/:treeId', async (req, res) => {
 });
 
 router.delete('/:treeId', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'owner');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
   const photos = await db('persons').where({ tree_id: tree.id }).whereNotNull('photo_url').pluck('photo_url');
   const members = await db('tree_shares').where({ tree_id: tree.id }).pluck('user_id');
   await db('trees').where({ id: tree.id }).del();
@@ -147,7 +147,7 @@ router.delete('/:treeId', async (req, res) => {
 /* ---------- Compartir ---------- */
 
 router.get('/:treeId/shares', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id);
+  const { tree } = await getTreeAccess(req.params.treeId, req.user);
   const rows = await db('tree_shares as s')
     .join('users as u', 'u.id', 's.user_id')
     .where('s.tree_id', tree.id)
@@ -162,7 +162,7 @@ const shareSchema = z.object({
 });
 
 router.post('/:treeId/shares', async (req, res) => {
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'owner');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
   const { userId, role } = validate(shareSchema, req.body);
   if (userId === req.user.id) throw badRequest('No puedes compartir un árbol contigo mismo');
   const user = await db('users').where({ id: userId }).first();
@@ -178,7 +178,7 @@ router.post('/:treeId/shares', async (req, res) => {
 
 router.delete('/:treeId/shares/:userId', async (req, res) => {
   const leaving = req.params.userId === req.user.id;
-  const { tree } = await getTreeAccess(req.params.treeId, req.user.id, leaving ? 'viewer' : 'owner');
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, leaving ? 'viewer' : 'owner');
   const deleted = await db('tree_shares').where({ tree_id: tree.id, user_id: req.params.userId }).del();
   if (!deleted) throw notFound('Ese usuario no tiene acceso a este árbol');
   if (!leaving) emitToUser(req.params.userId, 'tree:removed', { treeId: tree.id });

@@ -10,8 +10,8 @@ export function attachSocket(httpServer) {
   io.use(async (socket, next) => {
     try {
       const { sub } = verifyToken(socket.handshake.auth?.token);
-      const user = await db('users').where({ id: sub }).first('id');
-      if (!user) throw new Error('usuario no encontrado');
+      const user = await db('users').where({ id: sub }).first('id', 'disabled');
+      if (!user || user.disabled) throw new Error('usuario no encontrado o desactivado');
       socket.data.userId = user.id;
       next();
     } catch {

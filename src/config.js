@@ -55,4 +55,9 @@ export const config = {
   // En producción no se guardan fotos en disco: sin Cloudinary válido, las subidas se rechazan
   photosEnabled: Boolean(cloudinary.url) || env !== 'production',
   maxPhotoSize: 5 * 1024 * 1024,
+  // Cuentas que reciben el rol de superadministrador al arrancar (recuperación de acceso)
+  superadminUsernames: (process.env.SUPERADMIN_USERNAMES || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
 };

@@ -22,6 +22,13 @@ async function migrate(attempt = 1) {
     dbStatus.error = null;
     dbStatus.migratedAt = new Date().toISOString();
     console.log(applied.length ? `Migraciones aplicadas (lote ${batch}): ${applied.join(', ')}` : 'Base de datos al día');
+    if (config.superadminUsernames.length) {
+      const promoted = await db('users')
+        .whereRaw('lower(username) = ANY(?)', [config.superadminUsernames])
+        .whereNot({ role: 'superadmin' })
+        .update({ role: 'superadmin', disabled: false });
+      if (promoted) console.log(`Superadministradores asignados desde SUPERADMIN_USERNAMES: ${promoted}`);
+    }
   } catch (err) {
     dbStatus.state = 'error';
     dbStatus.error = err.message;
