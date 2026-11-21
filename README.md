@@ -86,7 +86,8 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/auth/register` | `{ username, password, displayName?, email?, locale?, theme? }` → `{ token, user }` |
 | POST | `/api/auth/login` | `{ username (o email), password }` → `{ token, user }` |
 | POST | `/api/auth/google` | `{ credential, locale?, theme? }` (ID token de Google) → `{ token, user }` |
-| GET / PATCH | `/api/auth/me` | Perfil del usuario (incluye `preferences: { locale, theme }`); PATCH `{ displayName?, locale?, theme? }` |
+| GET / PATCH | `/api/auth/me` | Perfil del usuario (incluye `role` y `preferences: { locale, theme }`); PATCH `{ displayName?, locale?, theme? }` |
+| POST | `/api/auth/password` | `{ currentPassword?, newPassword }` (la actual solo se pide si la cuenta ya tiene contraseña) |
 
 ### Usuarios
 | GET | `/api/users?q=texto` | Busca usuarios (mín. 2 caracteres) |
@@ -130,7 +131,29 @@ los nombres que ya existían con una heurística ("Ana García López" → Ana /
 | POST | `/api/messages/:userId` | `{ body }` |
 | POST | `/api/messages/:userId/read` | Marca como leídos |
 
+### Administración (rol `admin` o `superadmin`)
+Roles: `user` (por defecto), `admin` y `superadmin`. Los administradores ven cualquier árbol **en solo lectura**,
+pero **nunca el contenido de los mensajes**. Toda acción queda en el registro `admin_actions`.
+
+| Método | Ruta | Notas |
+|---|---|---|
+| GET | `/api/admin/stats` | Totales, registros y personas nuevas por día (30 días) y árboles más grandes |
+| GET | `/api/admin/users?q&role&status&page&limit` | Lista con nº de árboles, personas, mensajes y último acceso |
+| GET / PATCH | `/api/admin/users/:id` | Detalle; PATCH `{ role?, disabled?, displayName? }` (cambiar rol: solo superadmin) |
+| POST | `/api/admin/users/:id/reset-password` | Genera una contraseña temporal → `{ password }` |
+| DELETE | `/api/admin/users/:id` | Solo superadmin. Borra la cuenta y todo su contenido |
+| GET | `/api/admin/trees?q&page&limit` | Todos los árboles con propietario, personas y compartidos |
+| DELETE | `/api/admin/trees/:id` | Borra un árbol |
+| GET | `/api/admin/audit?page&limit` | Registro de acciones de administración |
+
+Nadie puede gestionarse a sí mismo desde el panel, y solo un superadmin gestiona a otros administradores.
+Una cuenta desactivada no puede iniciar sesión y se le cierra la sesión al momento (`account:disabled`).
+
+**Crear un superadmin:** regístrate normalmente y añade tu usuario a `SUPERADMIN_USERNAMES`
+(lista separada por comas) en las variables de entorno; al arrancar, el servidor promociona esas cuentas.
+Después puedes nombrar más administradores desde el propio panel.
+
 ### Eventos Socket.IO
 Conexión con `auth: { token }`. El servidor emite:
-`message:new`, `message:read`, `typing`, `tree:changed`, `tree:shared`, `tree:removed`.
+`message:new`, `message:read`, `typing`, `tree:changed`, `tree:shared`, `tree:removed`, `account:disabled`.
 El cliente puede emitir `typing` con `{ to: userId }`.
