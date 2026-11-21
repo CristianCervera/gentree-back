@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/knex.js';
 import { validate } from '../utils/validate.js';
-import { notFound } from '../utils/httpError.js';
+import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
 import { addParent, addPartner, getPersonInTree, linkNewPerson } from '../services/relations.js';
 import { uploadPhoto } from '../middleware/upload.js';
@@ -20,15 +20,30 @@ const surname = z.string().trim().max(80, 'Los apellidos no pueden superar 80 ca
 const emptyToNull = (v) => (v === '' || v === 'null' ? null : v);
 const today = () => new Date().toISOString().slice(0, 10);
 const sexField = z.preprocess(emptyToNull, z.enum(['female', 'male', 'other'], 'Sexo no válido').nullable());
-const birthDateField = z.preprocess(
-  emptyToNull,
-  z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de nacimiento no válida')
-    .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), 'Fecha de nacimiento no válida')
-    .refine((d) => d <= today(), 'La fecha de nacimiento no puede ser futura')
-    .nullable(),
-);
+/** Fecha AAAA-MM-DD real (no 30 de febrero) y no futura. */
+const dateField = (invalid, future) =>
+  z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, invalid)
+      .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), invalid)
+      .refine((d) => d <= today(), future)
+      .nullable(),
+  );
+const birthDateField = dateField('Fecha de nacimiento no válida', 'La fecha de nacimiento no puede ser futura');
+const deathDateField = dateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
+const boolField = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean());
+
+/** Normaliza los datos de fallecimiento y comprueba que la muerte no es anterior al nacimiento. */
+function lifeDates({ birthDate, deceased, deathDate }) {
+  if (deceased === false) deathDate = null; // desmarcar «ha fallecido» borra la fecha
+  else if (deathDate) deceased = true; // con fecha de fallecimiento, la persona ha fallecido
+  if (birthDate && deathDate && deathDate < birthDate) {
+    throw badRequest('La fecha de fallecimiento no puede ser anterior al nacimiento');
+  }
+  return { deceased, deathDate };
+}
 
 const personFields = {
   name: z.string().trim().min(1, 'El nombre es obligatorio').max(120, 'El nombre no puede superar 120 caracteres'),
@@ -43,6 +58,8 @@ const createSchema = z.object({
   secondSurname: personFields.secondSurname.optional(),
   sex: sexField.optional(),
   birthDate: birthDateField.optional(),
+  deceased: boolField.optional(),
+  deathDate: deathDateField.optional(),
   description: personFields.description.optional().default(''),
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
@@ -55,6 +72,8 @@ const updateSchema = z.object({
   secondSurname: personFields.secondSurname.optional(),
   sex: sexField.optional(),
   birthDate: birthDateField.optional(),
+  deceased: boolField.optional(),
+  deathDate: deathDateField.optional(),
   description: personFields.description.optional(),
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
@@ -110,6 +129,7 @@ router.post(
   cleanupOnError(async (req, res) => {
     const { tree } = await getTreeAccess(req.params.treeId, req.user.id, 'editor');
     const data = validate(createSchema, req.body);
+    const life = lifeDates(data); // valida antes de guardar nada
     const photoUrl = await storeUploadedPhoto(req);
 
     const { person, relationships } = await db.transaction(async (trx) => {
@@ -122,6 +142,8 @@ router.post(
           second_surname: surnames.secondSurname,
           sex: data.sex ?? null,
           birth_date: data.birthDate ?? null,
+          deceased: Boolean(life.deceased),
+          death_date: life.deathDate ?? null,
           description: data.description,
           photo_url: photoUrl,
         })
@@ -153,6 +175,16 @@ router.patch(
     if (data.secondSurname !== undefined) patch.second_surname = data.secondSurname;
     if (data.sex !== undefined) patch.sex = data.sex;
     if (data.birthDate !== undefined) patch.birth_date = data.birthDate;
+    if (data.deceased !== undefined || data.deathDate !== undefined || data.birthDate !== undefined) {
+      // Se valida contra los valores finales (lo enviado o, si no, lo que ya tenía la persona)
+      const life = lifeDates({
+        birthDate: data.birthDate !== undefined ? data.birthDate : person.birth_date,
+        deceased: data.deceased !== undefined ? data.deceased : data.deathDate ? true : person.deceased,
+        deathDate: data.deathDate !== undefined ? data.deathDate : person.death_date,
+      });
+      patch.deceased = Boolean(life.deceased);
+      patch.death_date = life.deathDate ?? null;
+    }
     if (data.description !== undefined) patch.description = data.description;
     if (req.file) patch.photo_url = await storeUploadedPhoto(req);
     else if (data.removePhoto) patch.photo_url = null;

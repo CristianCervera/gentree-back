@@ -222,3 +222,34 @@ describe('sexo y fecha de nacimiento', () => {
     expect(kid).toMatchObject({ firstSurname: 'Ruiz', secondSurname: 'García' });
   });
 });
+
+describe('fallecimiento', () => {
+  it('fecha, marca sin fecha y validaciones', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const add = (body) => addPerson(auth, tree.id, { name: 'X', ...body });
+    const upd = (id, body) => api().patch(`/api/trees/${tree.id}/persons/${id}`).set(auth).send(body);
+
+    const abuelo = (await add({ birthDate: '1920-01-10', deathDate: '1998-06-02' })).body.person;
+    expect(abuelo).toMatchObject({ deceased: true, deathDate: '1998-06-02' });
+
+    const sinFecha = (await add({ deceased: 'true' })).body.person; // multipart envía texto
+    expect(sinFecha).toMatchObject({ deceased: true, deathDate: null });
+
+    const vivo = (await add({ birthDate: '1990-01-01' })).body.person;
+    expect(vivo).toMatchObject({ deceased: false, deathDate: null });
+
+    // Muerte anterior al nacimiento: al crear y al editar solo una de las dos fechas
+    expect((await add({ birthDate: '1990-01-01', deathDate: '1980-01-01' })).status).toBe(400);
+    expect((await upd(abuelo.id, { deathDate: '1910-01-01' })).status).toBe(400);
+    expect((await upd(abuelo.id, { birthDate: '2000-01-01' })).status).toBe(400);
+    expect((await add({ deathDate: '2999-01-01' })).status).toBe(400);
+
+    // Desmarcar «ha fallecido» borra la fecha
+    const revive = await upd(abuelo.id, { deceased: false });
+    expect(revive.body.person).toMatchObject({ deceased: false, deathDate: null });
+    // Poner solo fecha marca como fallecido
+    const muere = await upd(vivo.id, { deathDate: '2020-05-05' });
+    expect(muere.body.person).toMatchObject({ deceased: true, deathDate: '2020-05-05' });
+  });
+});
