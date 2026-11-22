@@ -105,6 +105,13 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
 
+### Cambio de apellidos por herencia
+`PATCH /persons/:id` acepta `propagateSurnames: true`: el cambio de apellido se aplica también a quien lo lleva por
+herencia (hermanos en la misma posición, el progenitor que lo transmitió, hijos que lo heredaron) y en cadena (abuelos,
+tíos, primos…). Solo se sigue un vínculo si la otra persona lleva ese mismo apellido (sin distinguir tildes ni
+mayúsculas). `POST /persons/:id/surname-impact { firstSurname?, secondSurname? }` devuelve a quién afectaría, sin cambiar
+nada. La respuesta del PATCH incluye `surnamesUpdated`.
+
 ### Hermanos sin padres en el árbol
 Las relaciones también pueden ser de tipo `sibling` (hermanos cuyos padres no están en el árbol). Al añadir un hermano
 (`relation: 'sibling'`) a alguien sin progenitores se crea esta relación; con progenitores, el nuevo hermano los comparte
