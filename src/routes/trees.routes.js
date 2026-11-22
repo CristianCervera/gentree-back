@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '../db/knex.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -206,6 +207,56 @@ router.delete('/:treeId/shares/:userId', async (req, res) => {
   const deleted = await db('tree_shares').where({ tree_id: tree.id, user_id: req.params.userId }).del();
   if (!deleted) throw notFound('Ese usuario no tiene acceso a este árbol');
   if (!leaving) emitToUser(req.params.userId, 'tree:removed', { treeId: tree.id });
+  res.status(204).end();
+});
+
+/* ---------- Enlaces de invitación (solo el propietario) ---------- */
+const EXPIRY_DAYS = { '1d': 1, '7d': 7, '30d': 30, never: null };
+const serializeInvite = (i) => ({
+  id: i.id,
+  token: i.token,
+  role: i.role,
+  expiresAt: i.expires_at,
+  uses: i.uses,
+  createdAt: i.created_at,
+});
+
+router.get('/:treeId/invites', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
+  const rows = await db('tree_invites')
+    .where({ tree_id: tree.id })
+    .whereNull('revoked_at')
+    .andWhere((q) => q.whereNull('expires_at').orWhere('expires_at', '>', db.fn.now()))
+    .orderBy('created_at', 'desc');
+  res.json({ invites: rows.map(serializeInvite) });
+});
+
+router.post('/:treeId/invites', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
+  const { role, expiresIn } = validate(
+    z.object({ role: z.enum(['viewer', 'editor']).default('viewer'), expiresIn: z.enum(Object.keys(EXPIRY_DAYS)).default('30d') }),
+    req.body,
+  );
+  const days = EXPIRY_DAYS[expiresIn];
+  const [invite] = await db('tree_invites')
+    .insert({
+      tree_id: tree.id,
+      token: randomBytes(24).toString('base64url'),
+      role,
+      created_by: req.user.id,
+      expires_at: days ? new Date(Date.now() + days * 86400_000) : null,
+    })
+    .returning('*');
+  res.status(201).json({ invite: serializeInvite(invite) });
+});
+
+router.delete('/:treeId/invites/:inviteId', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
+  const updated = await db('tree_invites')
+    .where({ id: req.params.inviteId, tree_id: tree.id })
+    .whereNull('revoked_at')
+    .update({ revoked_at: db.fn.now() });
+  if (!updated) throw notFound('Invitación no encontrada');
   res.status(204).end();
 });
 
