@@ -47,15 +47,11 @@ const partialDateField = (invalid, future, required = null) => {
     .refine((v) => (v.length === 4 ? v <= today().slice(0, 4) : v <= today()), future);
   return z.preprocess(emptyToNull, required ? date : date.nullable());
 };
-/** Fecha de nacimiento obligatoria: exacta o solo el año. */
-export const birthDateField = partialDateField(
-  'Fecha de nacimiento no válida',
-  'La fecha de nacimiento no puede ser futura',
-  'La fecha de nacimiento es obligatoria',
-);
+/** Fecha de nacimiento: exacta o solo el año. Opcional (no siempre se conoce). */
+export const birthDateField = partialDateField('Fecha de nacimiento no válida', 'La fecha de nacimiento no puede ser futura');
 /** Columnas de la fecha de nacimiento: con solo el año se guarda el 1 de enero y la precisión «year». */
 export const birthToDb = (v) =>
-  v.length === 4 ? { birth_date: `${v}-01-01`, birth_precision: 'year' } : { birth_date: v, birth_precision: 'day' };
+  !v ? { birth_date: null, birth_precision: 'day' } : v.length === 4 ? { birth_date: `${v}-01-01`, birth_precision: 'year' } : { birth_date: v, birth_precision: 'day' };
 const deathDateField = partialDateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
 /** Columnas de la fecha de fallecimiento: con solo el año se guarda el 31 de diciembre y la precisión «year». */
 const deathToDb = (v) =>
@@ -97,7 +93,7 @@ const createSchema = z.object({
   firstSurname: personFields.firstSurname.optional(),
   secondSurname: personFields.secondSurname.optional(),
   sex: sexField,
-  birthDate: birthDateField,
+  birthDate: birthDateField.optional(),
   deceased: boolField.optional(),
   deathDate: deathDateField.optional(),
   extramarital: boolField.optional(),
