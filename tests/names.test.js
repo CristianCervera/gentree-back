@@ -25,10 +25,8 @@ describe('suggestSurnames', () => {
   it('hermano: los mismos apellidos', () => {
     expect(suggestSurnames({ relation: 'sibling', relative: ana })).toEqual(ana);
   });
-  it('progenitor: el apellido que aún no aporta nadie', () => {
-    expect(suggestSurnames({ relation: 'parent', relative: ana, parents: [] }).firstSurname).toBe('García');
-    expect(suggestSurnames({ relation: 'parent', relative: ana, parents: [{ firstSurname: 'García' }] }).firstSurname).toBe('López');
-    expect(suggestSurnames({ relation: 'parent', relative: ana, parents: [{ firstSurname: 'garcía' }, { firstSurname: 'López' }] }).firstSurname).toBe('');
+  it('progenitor sin sexo: no se sugiere ningún apellido', () => {
+    expect(suggestSurnames({ relation: 'parent', relative: ana })).toEqual({ firstSurname: '', secondSurname: '' });
   });
   it('pareja: sin herencia', () => {
     expect(suggestSurnames({ relation: 'partner', relative: ana })).toEqual({ firstSurname: '', secondSurname: '' });
@@ -43,7 +41,8 @@ describe('suggestSurnames con sexo', () => {
   it('progenitor: padre → primer apellido, madre → segundo', () => {
     expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'male' }).firstSurname).toBe('García');
     expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'female' }).firstSurname).toBe('López');
-    expect(suggestSurnames({ relation: 'parent', relative: ana, sex: 'other', parents: [{ firstSurname: 'García' }] }).firstSurname).toBe('López');
+    // La persona sin segundo apellido: la madre queda sin apellido sugerido
+    expect(suggestSurnames({ relation: 'parent', relative: { firstSurname: 'García', secondSurname: '' }, sex: 'female' }).firstSurname).toBe('');
   });
   it('hijo: primero el apellido del padre aunque se añada desde la madre', () => {
     expect(suggestSurnames({ relation: 'child', relative: ana, otherParent: { firstSurname: 'Ruiz', sex: 'male' } })).toEqual({ firstSurname: 'Ruiz', secondSurname: 'García' });

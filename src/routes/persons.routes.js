@@ -114,15 +114,10 @@ async function resolveSurnames(trx, treeId, data) {
   const inTree = (id) => trx('persons').where({ id, tree_id: treeId }).first();
   const relative = await inTree(data.relativeId);
   const otherParent = data.otherParentId ? await inTree(data.otherParentId) : null;
-  const parents = await trx('relationships as r')
-    .join('persons as p', 'p.id', 'r.person_a_id')
-    .where({ 'r.type': 'parent', 'r.person_b_id': data.relativeId })
-    .select('p.first_surname', 'p.second_surname', 'p.sex');
   return suggestSurnames({
     relation: data.relation,
     relative: toNames(relative),
     otherParent: toNames(otherParent),
-    parents: parents.map(toNames),
     sex: data.sex ?? null,
   });
 }
