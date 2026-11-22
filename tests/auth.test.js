@@ -98,13 +98,13 @@ describe('apariencia personalizada', () => {
     const { auth } = await registerUser();
     const me = async () => (await api().get('/api/auth/me').set(auth)).body.user.preferences.appearance;
     expect(await me()).toBeNull();
-    const look = { accent: '#AA3366', tone: 'paper', canvas: 'grid', textSize: 'large' };
+    const look = { accent: '#AA3366', tone: 'paper', canvas: 'grid', textSize: 'large', glass: 40 };
     const res = await api().patch('/api/auth/me').set(auth).send({ appearance: look });
     expect(res.status).toBe(200);
     expect(await me()).toEqual({ ...look, accent: '#aa3366' });
     expect((await api().patch('/api/auth/me').set(auth).send({ appearance: { accent: 'blue' } })).status).toBe(200);
     expect(await me()).toEqual({ accent: 'blue' });
-    for (const bad of [{ accent: 'red; x' }, { tone: 'negro' }, { canvas: 'wood' }, { textSize: 'xl' }, { other: 1 }]) {
+    for (const bad of [{ accent: 'red; x' }, { tone: 'negro' }, { canvas: 'wood' }, { textSize: 'xl' }, { glass: 101 }, { glass: 12.5 }, { glass: '50' }, { other: 1 }]) {
       expect((await api().patch('/api/auth/me').set(auth).send({ appearance: bad })).status, JSON.stringify(bad)).toBe(400);
     }
     await api().patch('/api/auth/me').set(auth).send({ appearance: null });

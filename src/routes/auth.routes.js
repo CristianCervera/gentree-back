@@ -41,6 +41,8 @@ const appearanceSchema = z
     tone: z.enum(['neutral', 'paper', 'sage', 'sky', 'lavender', 'rose']),
     canvas: z.enum(['dots', 'grid', 'plain']),
     textSize: z.enum(['small', 'normal', 'large']),
+    // Transparencia del cristal: 0 = muy transparente, 100 = tintado (opaco)
+    glass: z.number().int().min(0).max(100),
   })
   .partial()
   .strict();
