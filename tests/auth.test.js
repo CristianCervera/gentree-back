@@ -57,16 +57,16 @@ describe('auth', () => {
 describe('preferencias e idioma', () => {
   it('guarda idioma y tema en el perfil', async () => {
     const reg = await api().post('/api/auth/register').send({ username: 'eva', password: 'secreto123', locale: 'en', theme: 'dark' });
-    expect(reg.body.user.preferences).toEqual({ locale: 'en', theme: 'dark' });
+    expect(reg.body.user.preferences).toEqual({ locale: 'en', theme: 'dark', appearance: null });
     const auth = { Authorization: `Bearer ${reg.body.token}` };
 
     const upd = await api().patch('/api/auth/me').set(auth).send({ theme: 'light', locale: 'es' });
-    expect(upd.body.user.preferences).toEqual({ locale: 'es', theme: 'light' });
+    expect(upd.body.user.preferences).toEqual({ locale: 'es', theme: 'light', appearance: null });
     expect((await api().get('/api/auth/me').set(auth)).body.user.preferences.theme).toBe('light');
     expect((await api().patch('/api/auth/me').set(auth).send({ theme: 'azul' })).status).toBe(400);
 
     const def = await registerUser();
-    expect(def.user.preferences).toEqual({ locale: 'es', theme: 'system' });
+    expect(def.user.preferences).toEqual({ locale: 'es', theme: 'system', appearance: null });
   });
 
   it('traduce los errores al inglés', async () => {
@@ -90,5 +90,24 @@ describe('salud', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true });
     expect(['starting', 'ok', 'error']).toContain(res.body.db);
+  });
+});
+
+describe('apariencia personalizada', () => {
+  it('se guarda en la cuenta, se valida y se puede restablecer', async () => {
+    const { auth } = await registerUser();
+    const me = async () => (await api().get('/api/auth/me').set(auth)).body.user.preferences.appearance;
+    expect(await me()).toBeNull();
+    const look = { accent: '#AA3366', tone: 'paper', canvas: 'grid', textSize: 'large' };
+    const res = await api().patch('/api/auth/me').set(auth).send({ appearance: look });
+    expect(res.status).toBe(200);
+    expect(await me()).toEqual({ ...look, accent: '#aa3366' });
+    expect((await api().patch('/api/auth/me').set(auth).send({ appearance: { accent: 'blue' } })).status).toBe(200);
+    expect(await me()).toEqual({ accent: 'blue' });
+    for (const bad of [{ accent: 'red; x' }, { tone: 'negro' }, { canvas: 'wood' }, { textSize: 'xl' }, { other: 1 }]) {
+      expect((await api().patch('/api/auth/me').set(auth).send({ appearance: bad })).status, JSON.stringify(bad)).toBe(400);
+    }
+    await api().patch('/api/auth/me').set(auth).send({ appearance: null });
+    expect(await me()).toBeNull();
   });
 });

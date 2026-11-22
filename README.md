@@ -86,7 +86,7 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/auth/register` | `{ username, password, displayName?, email?, locale?, theme? }` → `{ token, user }` |
 | POST | `/api/auth/login` | `{ username (o email), password }` → `{ token, user }` |
 | POST | `/api/auth/google` | `{ credential, locale?, theme? }` (ID token de Google) → `{ token, user }` |
-| GET / PATCH | `/api/auth/me` | Perfil del usuario (incluye `role` y `preferences: { locale, theme }`); PATCH `{ displayName?, locale?, theme? }` |
+| GET / PATCH | `/api/auth/me` | Perfil del usuario (incluye `role` y `preferences: { locale, theme, appearance }`); PATCH `{ displayName?, locale?, theme?, appearance? }`. `appearance`: `{ accent, tone, canvas, textSize }` (`accent` predefinido o `#rrggbb`); `null` la restablece |
 | POST | `/api/auth/password` | `{ currentPassword?, newPassword }` (la actual solo se pide si la cuenta ya tiene contraseña) |
 
 ### Usuarios

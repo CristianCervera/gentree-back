@@ -13,7 +13,7 @@ export const privateUser = (u) =>
     hasPassword: Boolean(u.password_hash),
     hasGoogle: Boolean(u.google_id),
     role: u.role || 'user',
-    preferences: { locale: u.locale, theme: u.theme },
+    preferences: { locale: u.locale, theme: u.theme, appearance: u.appearance || null },
     createdAt: u.created_at,
   };
 

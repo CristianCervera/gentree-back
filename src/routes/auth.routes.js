@@ -31,6 +31,19 @@ const usernameSchema = z
 
 const localeSchema = z.enum(LOCALES);
 const themeSchema = z.enum(['light', 'dark', 'system']);
+/** Apariencia personalizada. El acento es un color predefinido o uno propio (#rrggbb). */
+const appearanceSchema = z
+  .object({
+    accent: z.union([
+      z.enum(['green', 'teal', 'blue', 'indigo', 'purple', 'pink', 'red', 'orange', 'graphite']),
+      z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color no válido').transform((c) => c.toLowerCase()),
+    ]),
+    tone: z.enum(['neutral', 'paper', 'sage', 'sky', 'lavender', 'rose']),
+    canvas: z.enum(['dots', 'grid', 'plain']),
+    textSize: z.enum(['small', 'normal', 'large']),
+  })
+  .partial()
+  .strict();
 
 const registerSchema = z.object({
   locale: localeSchema.optional(),
@@ -167,10 +180,13 @@ router.patch('/me', requireAuth, async (req, res) => {
       displayName: z.string().trim().min(1).max(100).optional(),
       locale: localeSchema.optional(),
       theme: themeSchema.optional(),
+      appearance: appearanceSchema.nullable().optional(),
     }),
     req.body,
   );
   const patch = { updated_at: db.fn.now() };
+  // null vuelve a la apariencia predeterminada
+  if (data.appearance !== undefined) patch.appearance = data.appearance ? JSON.stringify(data.appearance) : null;
   if (data.displayName !== undefined) patch.display_name = data.displayName;
   if (data.locale !== undefined) patch.locale = data.locale;
   if (data.theme !== undefined) patch.theme = data.theme;
