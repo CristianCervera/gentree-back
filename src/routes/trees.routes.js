@@ -26,7 +26,7 @@ const createSchema = treeSchema.extend({
       name: z.string().trim().min(1, 'El nombre de la persona es obligatorio').max(120),
       firstSurname: z.string().trim().max(80).optional(),
       secondSurname: z.string().trim().max(80).optional(),
-      sex: z.preprocess((v) => (v === '' ? null : v), z.enum(['female', 'male', 'other']).nullable().optional()),
+      sex: z.preprocess((v) => (v === '' ? null : v), z.enum(['female', 'male']).nullable().optional()),
       birthDate: z.preprocess(
         (v) => (v === '' ? null : v),
         z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de nacimiento no válida').nullable().optional(),

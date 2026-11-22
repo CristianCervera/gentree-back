@@ -19,7 +19,7 @@ const emptyToUndef = (v) => (v === '' || v === null ? undefined : v);
 const surname = z.string().trim().max(80, 'Los apellidos no pueden superar 80 caracteres');
 const emptyToNull = (v) => (v === '' || v === 'null' ? null : v);
 const today = () => new Date().toISOString().slice(0, 10);
-const sexField = z.preprocess(emptyToNull, z.enum(['female', 'male', 'other'], 'Sexo no válido').nullable());
+const sexField = z.preprocess(emptyToNull, z.enum(['female', 'male'], 'Sexo no válido').nullable());
 /** Fecha AAAA-MM-DD real (no 30 de febrero) y no futura. */
 const dateField = (invalid, future) =>
   z.preprocess(
