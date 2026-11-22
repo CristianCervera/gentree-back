@@ -350,3 +350,17 @@ describe('parejas: estado, boda y divorcio', () => {
     expect(rels.map((r) => r.status).sort()).toEqual(['current', 'ex']);
   });
 });
+
+describe('hijos fuera del matrimonio', () => {
+  it('se marca al crear y se puede cambiar', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
+    const kid = (await addPerson(auth, tree.id, { name: 'Juan', relation: 'child', relativeId: root.id, extramarital: true })).body.person;
+    expect(kid.extramarital).toBe(true);
+    const normal = (await addPerson(auth, tree.id, { name: 'Ana', relation: 'child', relativeId: root.id })).body.person;
+    expect(normal.extramarital).toBe(false);
+    const upd = await api().patch(`/api/trees/${tree.id}/persons/${kid.id}`).set(auth).field('extramarital', 'false');
+    expect(upd.body.person.extramarital).toBe(false);
+  });
+});
