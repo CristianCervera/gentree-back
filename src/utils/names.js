@@ -33,12 +33,12 @@ export const fullName = (p) => [p.name, p.first_surname ?? p.firstSurname, p.sec
  * - hijo/a: primer apellido de cada progenitor; si se sabe quién es el padre y quién la madre,
  *   primero el del padre. Si no, primero el de la persona desde la que se añade.
  * - hermano/a: los mismos apellidos.
- * - progenitor: si es hombre, el primer apellido de la persona; si es mujer, el segundo.
- *   Sin sexo indicado, el apellido que aún no aporte ningún otro progenitor.
+ * - progenitor: el padre hereda el primer apellido de la persona y la madre, el segundo.
+ *   Sin sexo indicado no se sugiere nada (no se puede saber cuál le corresponde).
  * - pareja: ninguno.
  * Las personas usan las claves firstSurname, secondSurname y sex ('female' | 'male').
  */
-export function suggestSurnames({ relation, relative, otherParent = null, parents = [], sex = null }) {
+export function suggestSurnames({ relation, relative, otherParent = null, sex = null }) {
   const none = { firstSurname: '', secondSurname: '' };
   if (!relative) return none;
   switch (relation) {
@@ -49,13 +49,10 @@ export function suggestSurnames({ relation, relative, otherParent = null, parent
     }
     case 'sibling':
       return { firstSurname: relative.firstSurname || '', secondSurname: relative.secondSurname || '' };
-    case 'parent': {
-      if (sex === 'male' && relative.firstSurname) return { firstSurname: relative.firstSurname, secondSurname: '' };
-      if (sex === 'female' && relative.secondSurname) return { firstSurname: relative.secondSurname, secondSurname: '' };
-      const used = new Set(parents.map((p) => (p.firstSurname || '').toLowerCase()).filter(Boolean));
-      const candidates = [relative.firstSurname, relative.secondSurname].filter(Boolean);
-      return { firstSurname: candidates.find((x) => !used.has(x.toLowerCase())) || '', secondSurname: '' };
-    }
+    case 'parent':
+      if (sex === 'male') return { firstSurname: relative.firstSurname || '', secondSurname: '' };
+      if (sex === 'female') return { firstSurname: relative.secondSurname || '', secondSurname: '' };
+      return none;
     default:
       return none;
   }
