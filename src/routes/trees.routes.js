@@ -28,7 +28,7 @@ const createSchema = treeSchema.extend({
       firstSurname: z.string().trim().max(80).optional(),
       secondSurname: z.string().trim().max(80).optional(),
       sex: sexField,
-      birthDate: birthDateField,
+      birthDate: birthDateField.optional(),
       description: z.string().trim().max(2000).optional().default(''),
     }, { error: 'Indica los datos de la primera persona del árbol' }),
 });

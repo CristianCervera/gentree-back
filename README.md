@@ -62,7 +62,7 @@ el frontend muestra un aviso mientras tanto. `GET /api/health` sirve como compro
 |-----------------|-------------|
 | `users`         | Usuario (contraseña y/o cuenta de Google) y sus preferencias `locale` (`es`/`en`) y `theme` (`light`/`dark`/`system`) |
 | `trees`         | Árbol genealógico; pertenece a un usuario y tiene una persona raíz |
-| `persons`       | Nodo del árbol: nombre (obligatorio), primer y segundo apellido, sexo (`female`/`male`/`other`), fecha de nacimiento, fallecimiento (`deceased` y fecha opcional), descripción y foto opcional |
+| `persons`       | Nodo del árbol: nombre y sexo (`female`/`male`) obligatorios; primer y segundo apellido, fecha de nacimiento y de fallecimiento (exactas o solo el año, opcionales), `deceased`, descripción y foto opcional |
 | `relationships` | `parent` (A es progenitor de B) o `partner` (A y B son pareja) |
 | `tree_shares`   | Árboles compartidos con otros usuarios, con rol `viewer` o `editor` |
 | `messages`      | Mensajes directos entre usuarios |

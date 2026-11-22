@@ -202,13 +202,22 @@ describe('sexo y fecha de nacimiento', () => {
     expect(full.body.persons.find((x) => x.id === p.id)).toMatchObject({ sex: 'female', birthDate: '1990-03-12' });
 
     // Son obligatorios: no se pueden dejar en blanco
-    for (const empty of [{ sex: '' }, { birthDate: '' }, { sex: null }]) {
+    // El sexo es obligatorio; la fecha de nacimiento se puede dejar en blanco (no siempre se conoce)
+    expect((await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send({ birthDate: '' })).body.person.birthDate).toBeNull();
+    await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send({ birthDate: '2000-02-29' });
+    for (const empty of [{ sex: '' }, { sex: null }]) {
       const res = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(empty);
       expect(res.status, JSON.stringify(empty)).toBe(400);
     }
     const missing = await api().post(`/api/trees/${tree.id}/persons`).set(auth).send({ name: 'Sin datos' });
     expect(missing.status).toBe(400);
-    expect(missing.body.error).toMatch(/hombre o mujer|fecha de nacimiento/);
+    expect(missing.body.error).toMatch(/hombre o mujer/);
+    // Sin fecha de nacimiento ni de fallecimiento: se puede añadir igualmente
+    const noDates = await api().post(`/api/trees/${tree.id}/persons`).set(auth).send({ name: 'Bisabuela', sex: 'female' });
+    expect(noDates.status).toBe(201);
+    expect(noDates.body.person).toMatchObject({ birthDate: null, deathDate: null });
+    const deadNoDates = await api().post(`/api/trees/${tree.id}/persons`).set(auth).send({ name: 'Bisabuelo', sex: 'male', deceased: true });
+    expect(deadNoDates.body.person).toMatchObject({ birthDate: null, deathDate: null, deceased: true });
     const noRoot = await api().post('/api/trees').set(auth).send({ name: 'Sin raíz' });
     expect(noRoot.status).toBe(400);
     // Se puede editar otra cosa sin reenviarlos
