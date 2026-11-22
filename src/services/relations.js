@@ -45,8 +45,25 @@ export async function addParent(trx, treeId, parentId, childId) {
   return rel;
 }
 
-/** Crea una relación de pareja entre dos personas. */
-export async function addPartner(trx, treeId, aId, bId) {
+/**
+ * Normaliza los datos de una relación de pareja: con fecha de divorcio es expareja;
+ * volver a «pareja» borra el divorcio; el divorcio no puede ser anterior a la boda.
+ */
+export function unionData({ status, marriageDate, divorceDate }, current = {}) {
+  const out = {};
+  if (marriageDate !== undefined) out.marriage_date = marriageDate;
+  if (divorceDate !== undefined) out.divorce_date = divorceDate;
+  if (status !== undefined) out.status = status;
+  if (out.divorce_date) out.status = 'ex';
+  if (out.status === 'current') out.divorce_date = null;
+  const marriage = out.marriage_date !== undefined ? out.marriage_date : current.marriage_date;
+  const divorce = out.divorce_date !== undefined ? out.divorce_date : current.divorce_date;
+  if (marriage && divorce && divorce < marriage) throw badRequest('La fecha de divorcio no puede ser anterior a la boda');
+  return out;
+}
+
+/** Crea una relación de pareja entre dos personas (con estado y fechas opcionales). */
+export async function addPartner(trx, treeId, aId, bId, union = {}) {
   if (aId === bId) throw badRequest('Una persona no puede ser pareja de sí misma');
   const [a, b] = [aId, bId].sort();
   const exists = await trx('relationships').where({ type: 'partner', person_a_id: a, person_b_id: b }).first();
@@ -57,7 +74,7 @@ export async function addPartner(trx, treeId, aId, bId) {
     .first();
   if (direct) throw badRequest('Un progenitor y su hijo/a no pueden ser pareja');
   const [rel] = await trx('relationships')
-    .insert({ tree_id: treeId, type: 'partner', person_a_id: a, person_b_id: b })
+    .insert({ tree_id: treeId, type: 'partner', person_a_id: a, person_b_id: b, ...unionData(union) })
     .returning('*');
   return rel;
 }
@@ -66,7 +83,7 @@ export async function addPartner(trx, treeId, aId, bId) {
  * Relaciona una persona recién creada (`newId`) con una existente (`relativeId`).
  * relation: 'parent' | 'child' | 'partner' | 'sibling'  (lo que la nueva persona ES de la existente)
  */
-export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { otherParentId } = {}) {
+export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { otherParentId, union } = {}) {
   await getPersonInTree(trx, treeId, relativeId);
   switch (relation) {
     case 'parent':
@@ -80,7 +97,7 @@ export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { 
       return rels;
     }
     case 'partner':
-      return [await addPartner(trx, treeId, newId, relativeId)];
+      return [await addPartner(trx, treeId, newId, relativeId, union)];
     case 'sibling': {
       const parents = await parentsOf(trx, relativeId);
       if (!parents.length) {
