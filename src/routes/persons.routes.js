@@ -10,6 +10,7 @@ import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
 import { serializePerson, serializeRelationship } from '../utils/serializers.js';
 import { suggestSurnames } from '../utils/names.js';
+import { surnameImpact } from '../services/surnames.js';
 
 // Montado en /api/trees/:treeId
 const router = Router({ mergeParams: true });
@@ -95,6 +96,8 @@ const updateSchema = z.object({
   extramarital: boolField.optional(),
   description: personFields.description.optional(),
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
+  // Cambiar también el apellido en quienes lo comparten por herencia
+  propagateSurnames: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
 
 /** Guarda la foto recibida (si la hay) y recuerda su URL para poder limpiarla si algo falla. */
@@ -209,13 +212,44 @@ router.patch(
     if (req.file) patch.photo_url = await storeUploadedPhoto(req);
     else if (data.removePhoto) patch.photo_url = null;
 
-    const [updated] = await db('persons').where({ id: person.id }).update(patch).returning('*');
+    const relatives = data.propagateSurnames
+      ? await surnameImpact(db, tree.id, person.id, { firstSurname: data.firstSurname, secondSurname: data.secondSurname })
+      : [];
+    const updated = await db.transaction(async (trx) => {
+      const [row] = await trx('persons').where({ id: person.id }).update(patch).returning('*');
+      for (const { id, ...fields } of relatives) {
+        await trx('persons').where({ id, tree_id: tree.id }).update({ ...fields, updated_at: trx.fn.now() });
+      }
+      return row;
+    });
     if ('photo_url' in patch && person.photo_url !== patch.photo_url) await removePhoto(person.photo_url);
     await touchTree(db, tree.id);
     emitTreeChanged(tree.id, req.user.id);
-    res.json({ person: serializePerson(updated) });
+    res.json({ person: serializePerson(updated), surnamesUpdated: relatives.length });
   }),
 );
+
+/** Quién cambiaría de apellido (por herencia) si se cambian los de esta persona. No modifica nada. */
+router.post('/persons/:personId/surname-impact', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const person = await getPersonInTree(db, tree.id, req.params.personId);
+  const data = validate(z.object({ firstSurname: surname.optional(), secondSurname: surname.optional() }), req.body);
+  const impact = await surnameImpact(db, tree.id, person.id, data);
+  const ids = impact.map((x) => x.id);
+  const rows = ids.length ? await db('persons').whereIn('id', ids) : [];
+  res.json({
+    affected: rows.map((p) => {
+      const u = impact.find((x) => x.id === p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        firstSurname: u.first_surname ?? p.first_surname,
+        secondSurname: u.second_surname ?? p.second_surname,
+        before: { firstSurname: p.first_surname, secondSurname: p.second_surname },
+      };
+    }),
+  });
+});
 
 router.delete('/persons/:personId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');

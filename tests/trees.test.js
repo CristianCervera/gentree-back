@@ -414,3 +414,57 @@ describe('hermanos sin padres en el árbol', () => {
     expect(rels.some((r) => r.type === 'parent' && r.personAId === p1.id && r.personBId === luis.id)).toBe(false);
   });
 });
+
+describe('cambiar un apellido lo cambia en quienes lo heredan', () => {
+  it('propaga por padres, hermanos, hijos, abuelos, tíos y primos; no toca lo demás', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth, { name: 'García', rootPerson: { name: 'Laura', firstSurname: 'García', secondSurname: 'López' } });
+    const laura = tree.rootPersonId;
+    const add = async (body) => (await addPerson(auth, tree.id, body)).body.person;
+    const link = (type, a, b) => api().post(`/api/trees/${tree.id}/relationships`).set(auth).send({ type, personAId: a, personBId: b });
+    const pedro = await add({ name: 'Pedro', firstSurname: 'García', secondSurname: 'Sanz', sex: 'male', relation: 'parent', relativeId: laura });
+    const carmen = await add({ name: 'Carmen', firstSurname: 'López', secondSurname: 'Vidal', sex: 'female', relation: 'parent', relativeId: laura });
+    const juan = await add({ name: 'Juan', firstSurname: 'García', secondSurname: 'Pérez', sex: 'male', relation: 'parent', relativeId: pedro.id });
+    const anaS = await add({ name: 'Ana', firstSurname: 'Sanz', secondSurname: 'Gil', sex: 'female', relation: 'parent', relativeId: pedro.id });
+    const luis = await add({ name: 'Luis', firstSurname: 'García', secondSurname: 'Sanz', sex: 'male', relation: 'sibling', relativeId: pedro.id });
+    const eva = await add({ name: 'Eva', firstSurname: 'Ruiz', secondSurname: 'Mora', relation: 'partner', relativeId: luis.id });
+    const marta = await add({ name: 'Marta', firstSurname: 'García', secondSurname: 'Ruiz', relation: 'child', relativeId: luis.id, otherParentId: eva.id });
+    const sara = await add({ name: 'Sara', firstSurname: 'Garcia', secondSurname: 'López', relation: 'sibling', relativeId: laura }); // sin tilde
+    const raul = await add({ name: 'Raúl', firstSurname: 'Novo', secondSurname: 'López', relation: 'sibling', relativeId: laura }); // escrito a mano
+    const tomas = await add({ name: 'Tomás', firstSurname: 'Martín', secondSurname: 'Gil', sex: 'male', relation: 'partner', relativeId: laura });
+    const hugo = await add({ name: 'Hugo', firstSurname: 'Martín', secondSurname: 'García', relation: 'child', relativeId: laura, otherParentId: tomas.id });
+    const otro = await add({ name: 'Otro', firstSurname: 'García', secondSurname: 'López' }); // sin relación
+    await link('partner', pedro.id, carmen.id);
+
+    // Vista previa: no cambia nada
+    const impact = await api().post(`/api/trees/${tree.id}/persons/${laura}/surname-impact`).set(auth).send({ firstSurname: 'García de la Torre' });
+    const names = impact.body.affected.map((p) => p.name).sort();
+    expect(names).toEqual(['Hugo', 'Juan', 'Luis', 'Marta', 'Pedro', 'Sara'].sort());
+    expect(impact.body.affected.find((p) => p.name === 'Hugo')).toMatchObject({ firstSurname: 'Martín', secondSurname: 'García de la Torre' });
+
+    // Sin propagar: solo Laura
+    await api().patch(`/api/trees/${tree.id}/persons/${laura}`).set(auth).send({ secondSurname: 'López' });
+    const get = async () => Object.fromEntries((await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons.map((p) => [p.name, `${p.firstSurname} ${p.secondSurname}`]));
+    expect((await get()).Pedro).toBe('García Sanz');
+
+    // Propagando el primer apellido
+    const res = await api().patch(`/api/trees/${tree.id}/persons/${laura}`).set(auth).send({ firstSurname: 'García de la Torre', propagateSurnames: true });
+    expect(res.body.surnamesUpdated).toBe(6);
+    let all = await get();
+    expect(all).toMatchObject({
+      Laura: 'García de la Torre López', Pedro: 'García de la Torre Sanz', Juan: 'García de la Torre Pérez',
+      Luis: 'García de la Torre Sanz', Marta: 'García de la Torre Ruiz', Sara: 'García de la Torre López',
+      Hugo: 'Martín García de la Torre',
+      Ana: 'Sanz Gil', Carmen: 'López Vidal', Eva: 'Ruiz Mora', Raúl: 'Novo López', Tomás: 'Martín Gil', Otro: 'García López',
+    });
+
+    // El segundo apellido viene de la madre y lo comparten los hermanos, no los hijos
+    await api().patch(`/api/trees/${tree.id}/persons/${laura}`).set(auth).send({ secondSurname: 'Lopes', propagateSurnames: true });
+    all = await get();
+    expect(all).toMatchObject({ Laura: 'García de la Torre Lopes', Carmen: 'Lopes Vidal', Sara: 'García de la Torre Lopes', Raúl: 'Novo Lopes', Hugo: 'Martín García de la Torre' });
+
+    // Corregir solo una tilde también se propaga
+    await api().patch(`/api/trees/${tree.id}/persons/${laura}`).set(auth).send({ secondSurname: 'Lopés', propagateSurnames: true });
+    expect((await get()).Carmen).toBe('Lopés Vidal');
+  });
+});
