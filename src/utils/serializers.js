@@ -37,6 +37,7 @@ export const serializePerson = (p) => ({
   birthDate: p.birth_date ?? null,
   deceased: Boolean(p.deceased || p.death_date),
   deathDate: p.death_date ?? null,
+  extramarital: Boolean(p.extramarital),
   description: p.description,
   photoUrl: p.photo_url,
   position: p.pos_x !== null && p.pos_x !== undefined ? { x: p.pos_x, y: p.pos_y } : null,

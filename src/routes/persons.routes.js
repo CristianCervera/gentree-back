@@ -76,6 +76,7 @@ const createSchema = z.object({
   birthDate: birthDateField,
   deceased: boolField.optional(),
   deathDate: deathDateField.optional(),
+  extramarital: boolField.optional(),
   description: personFields.description.optional().default(''),
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
@@ -91,6 +92,7 @@ const updateSchema = z.object({
   birthDate: birthDateField.optional(),
   deceased: boolField.optional(),
   deathDate: deathDateField.optional(),
+  extramarital: boolField.optional(),
   description: personFields.description.optional(),
   removePhoto: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
 });
@@ -157,6 +159,7 @@ router.post(
           birth_date: data.birthDate ?? null,
           deceased: Boolean(life.deceased),
           death_date: life.deathDate ?? null,
+          extramarital: Boolean(data.extramarital),
           description: data.description,
           photo_url: photoUrl,
         })
@@ -190,6 +193,7 @@ router.patch(
     if (data.firstSurname !== undefined) patch.first_surname = data.firstSurname;
     if (data.secondSurname !== undefined) patch.second_surname = data.secondSurname;
     if (data.sex !== undefined) patch.sex = data.sex;
+    if (data.extramarital !== undefined) patch.extramarital = data.extramarital;
     if (data.birthDate !== undefined) patch.birth_date = data.birthDate;
     if (data.deceased !== undefined || data.deathDate !== undefined || data.birthDate !== undefined) {
       // Se valida contra los valores finales (lo enviado o, si no, lo que ya tenía la persona)
