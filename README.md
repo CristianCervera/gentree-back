@@ -155,6 +155,16 @@ los nombres que ya existían con una heurística ("Ana García López" → Ana /
 `relation` describe lo que la persona nueva **es** de `relativeId`: con `child` se puede indicar
 `otherParentId` (normalmente la pareja), y con `sibling` la nueva persona hereda los progenitores.
 
+### Invitaciones por enlace
+| Método | Ruta | Notas |
+|---|---|---|
+| GET / POST | `/api/trees/:id/invites` | Solo propietario. POST `{ role: 'viewer' \| 'editor', expiresIn: '1d' \| '7d' \| '30d' \| 'never' }` → `{ invite: { id, token, role, expiresAt, uses } }` |
+| DELETE | `/api/trees/:id/invites/:inviteId` | Desactiva el enlace (quien ya se unió conserva el acceso) |
+| GET | `/api/invites/:token` | Público: vista previa (árbol, propietario, permiso). 404 si no existe o está desactivado, 410 si caducó |
+| POST | `/api/invites/:token/accept` | Con sesión: da acceso con el permiso del enlace (nunca rebaja un permiso). Avisa al propietario (`tree:joined`) |
+
+El enlace que comparte la web es `https://<web>/invite/<token>`.
+
 ### Mensajes
 | Método | Ruta | Notas |
 |---|---|---|
