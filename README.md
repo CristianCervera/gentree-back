@@ -105,6 +105,12 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
 
+### Posiciones en el lienzo (rol editor o propietario)
+| PATCH | `/api/trees/:id/layout` | `{ positions: [{ id, x, y }], reset? }` — fija la posición de personas arrastradas; `x`/`y` a `null` la devuelve a la disposición automática; `reset: true` las devuelve todas |
+|---|---|---|
+
+Cada persona incluye `position: { x, y } | null`.
+
 ### Personas y relaciones (rol editor o propietario)
 | Método | Ruta | Notas |
 |---|---|---|

@@ -267,3 +267,41 @@ describe('fallecimiento', () => {
     expect(muere.body.person).toMatchObject({ deceased: true, deathDate: '2020-05-05' });
   });
 });
+
+describe('posiciones manuales', () => {
+  it('se guardan, se quitan y se restablecen; solo editores', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
+    expect(root.position).toBeNull();
+    const kid = (await addPerson(auth, tree.id, { name: 'Hijo', relation: 'child', relativeId: root.id })).body.person;
+
+    const move = await api().patch(`/api/trees/${tree.id}/layout`).set(auth)
+      .send({ positions: [{ id: root.id, x: 120.5, y: -40 }, { id: kid.id, x: 300, y: 260 }] });
+    expect(move.status).toBe(200);
+    let persons = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons;
+    expect(persons.find((p) => p.id === root.id).position).toEqual({ x: 120.5, y: -40 });
+
+    await api().patch(`/api/trees/${tree.id}/layout`).set(auth).send({ positions: [{ id: kid.id, x: null, y: null }] });
+    persons = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons;
+    expect(persons.find((p) => p.id === kid.id).position).toBeNull();
+    expect(persons.find((p) => p.id === root.id).position).not.toBeNull();
+
+    await api().patch(`/api/trees/${tree.id}/layout`).set(auth).send({ reset: true });
+    persons = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons;
+    expect(persons.every((p) => p.position === null)).toBe(true);
+
+    expect((await api().patch(`/api/trees/${tree.id}/layout`).set(auth).send({ positions: [{ id: kid.id, x: 'a', y: 1 }] })).status).toBe(400);
+
+    // Una persona de otro árbol no se toca
+    const other = await createTree(auth, { name: 'Otro' });
+    const otherRoot = (await api().get(`/api/trees/${other.id}`).set(auth)).body.persons[0];
+    await api().patch(`/api/trees/${tree.id}/layout`).set(auth).send({ positions: [{ id: otherRoot.id, x: 1, y: 1 }] });
+    expect((await api().get(`/api/trees/${other.id}`).set(auth)).body.persons[0].position).toBeNull();
+
+    // Un lector no puede mover a nadie
+    const viewer = await registerUser({ username: 'lector' });
+    await api().post(`/api/trees/${tree.id}/shares`).set(auth).send({ userId: viewer.user.id, role: 'viewer' });
+    expect((await api().patch(`/api/trees/${tree.id}/layout`).set(viewer.auth).send({ reset: true })).status).toBe(403);
+  });
+});
