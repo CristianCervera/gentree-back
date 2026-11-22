@@ -105,6 +105,15 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
 
+### Parejas: estado, boda y divorcio
+Las relaciones `partner` incluyen `status` (`current` | `ex`), `marriageDate` y `divorceDate`.
+
+| Método | Ruta | Notas |
+|---|---|---|
+| PATCH | `/api/trees/:id/relationships/:relId` | `{ unionStatus?, marriageDate?, divorceDate? }` (solo parejas). Con fecha de divorcio pasa a expareja; volver a `current` borra el divorcio |
+
+Al crear una persona como pareja (`relation: 'partner'`) o una relación de pareja se pueden enviar los mismos campos.
+
 ### Posiciones en el lienzo (rol editor o propietario)
 | PATCH | `/api/trees/:id/layout` | `{ positions: [{ id, x, y }], reset? }` — fija la posición de personas arrastradas; `x`/`y` a `null` la devuelve a la disposición automática; `reset: true` las devuelve todas |
 |---|---|---|

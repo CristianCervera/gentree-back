@@ -4,7 +4,7 @@ import { db } from '../db/knex.js';
 import { validate } from '../utils/validate.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
-import { addParent, addPartner, getPersonInTree, linkNewPerson } from '../services/relations.js';
+import { addParent, addPartner, getPersonInTree, linkNewPerson, unionData } from '../services/relations.js';
 import { uploadPhoto } from '../middleware/upload.js';
 import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
@@ -39,6 +39,16 @@ export const birthDateField = dateField(
   'La fecha de nacimiento es obligatoria',
 );
 const deathDateField = dateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
+const marriageDateField = dateField('Fecha de boda no válida', 'La fecha de boda no puede ser futura');
+const divorceDateField = dateField('Fecha de divorcio no válida', 'La fecha de divorcio no puede ser futura');
+const unionStatusField = z.preprocess(emptyToUndef, z.enum(['current', 'ex'], 'Estado de la relación no válido').optional());
+/** Estado y fechas de una relación de pareja. */
+const unionFields = {
+  unionStatus: unionStatusField,
+  marriageDate: marriageDateField.optional(),
+  divorceDate: divorceDateField.optional(),
+};
+const unionOf = (d) => ({ status: d.unionStatus, marriageDate: d.marriageDate, divorceDate: d.divorceDate });
 const boolField = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean());
 
 /** Normaliza los datos de fallecimiento y comprueba que la muerte no es anterior al nacimiento. */
@@ -70,6 +80,7 @@ const createSchema = z.object({
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
   otherParentId: z.preprocess(emptyToUndef, z.uuid().optional()),
+  ...unionFields,
 }).refine((d) => !d.relation || d.relativeId, { message: 'Indica con quién se relaciona', path: ['relativeId'] });
 
 const updateSchema = z.object({
@@ -131,6 +142,7 @@ router.post(
     const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
     const data = validate(createSchema, req.body);
     const life = lifeDates(data); // valida antes de guardar nada
+    if (data.relation === 'partner') unionData(unionOf(data));
     const photoUrl = await storeUploadedPhoto(req);
 
     const { person, relationships } = await db.transaction(async (trx) => {
@@ -150,7 +162,10 @@ router.post(
         })
         .returning('*');
       const relationships = data.relation
-        ? await linkNewPerson(trx, tree.id, person.id, data.relation, data.relativeId, { otherParentId: data.otherParentId })
+        ? await linkNewPerson(trx, tree.id, person.id, data.relation, data.relativeId, {
+            otherParentId: data.otherParentId,
+            union: data.relation === 'partner' ? unionOf(data) : undefined,
+          })
         : [];
       if (!tree.root_person_id) await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id });
       await touchTree(trx, tree.id);
@@ -214,6 +229,7 @@ const relSchema = z.object({
   type: z.enum(['parent', 'partner']),
   personAId: z.uuid(),
   personBId: z.uuid(),
+  ...unionFields,
 });
 
 router.post('/relationships', async (req, res) => {
@@ -225,12 +241,28 @@ router.post('/relationships', async (req, res) => {
     const r =
       data.type === 'parent'
         ? await addParent(trx, tree.id, data.personAId, data.personBId)
-        : await addPartner(trx, tree.id, data.personAId, data.personBId);
+        : await addPartner(trx, tree.id, data.personAId, data.personBId, unionOf(data));
     await touchTree(trx, tree.id);
     return r;
   });
   emitTreeChanged(tree.id, req.user.id);
   res.status(201).json({ relationship: serializeRelationship(rel) });
+});
+
+/** Cambia el estado (pareja / expareja) y las fechas de boda y divorcio de una pareja. */
+router.patch('/relationships/:relId', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const rel = await db('relationships').where({ id: req.params.relId, tree_id: tree.id }).first();
+  if (!rel) throw notFound('Relación no encontrada');
+  if (rel.type !== 'partner') throw badRequest('Solo las relaciones de pareja tienen estado y fechas');
+  const data = validate(z.object(unionFields), req.body);
+  const patch = unionData(unionOf(data), rel);
+  const [updated] = Object.keys(patch).length
+    ? await db('relationships').where({ id: rel.id }).update(patch).returning('*')
+    : [rel];
+  await touchTree(db, tree.id);
+  emitTreeChanged(tree.id, req.user.id);
+  res.json({ relationship: serializeRelationship(updated) });
 });
 
 router.delete('/relationships/:relId', async (req, res) => {

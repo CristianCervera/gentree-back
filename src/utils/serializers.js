@@ -49,6 +49,11 @@ export const serializeRelationship = (r) => ({
   type: r.type,
   personAId: r.person_a_id,
   personBId: r.person_b_id,
+  ...(r.type === 'partner' && {
+    status: r.status || 'current',
+    marriageDate: r.marriage_date ?? null,
+    divorceDate: r.divorce_date ?? null,
+  }),
 });
 
 export const serializeMessage = (m) => ({

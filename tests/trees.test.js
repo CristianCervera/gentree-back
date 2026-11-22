@@ -305,3 +305,48 @@ describe('posiciones manuales', () => {
     expect((await api().patch(`/api/trees/${tree.id}/layout`).set(viewer.auth).send({ reset: true })).status).toBe(403);
   });
 });
+
+describe('parejas: estado, boda y divorcio', () => {
+  it('se crean, se editan y se validan', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const full = async () => (await api().get(`/api/trees/${tree.id}`).set(auth)).body;
+    const root = (await full()).persons[0];
+
+    // Pareja nueva con boda y divorcio: queda como expareja
+    const ex = (await addPerson(auth, tree.id, {
+      name: 'Luis', sex: 'male', relation: 'partner', relativeId: root.id, marriageDate: '2010-06-12', divorceDate: '2015-01-20',
+    })).body;
+    expect(ex.relationships[0]).toMatchObject({ type: 'partner', status: 'ex', marriageDate: '2010-06-12', divorceDate: '2015-01-20' });
+
+    // Sin datos: pareja actual sin fechas
+    const cur = (await addPerson(auth, tree.id, { name: 'Pedro', sex: 'male', relation: 'partner', relativeId: root.id })).body;
+    const rel = cur.relationships[0];
+    expect(rel).toMatchObject({ status: 'current', marriageDate: null, divorceDate: null });
+
+    const patch = (body, id = rel.id) => api().patch(`/api/trees/${tree.id}/relationships/${id}`).set(auth).send(body);
+    expect((await patch({ marriageDate: '2018-09-01' })).body.relationship).toMatchObject({ status: 'current', marriageDate: '2018-09-01' });
+    expect((await patch({ unionStatus: 'ex' })).body.relationship).toMatchObject({ status: 'ex', divorceDate: null });
+    expect((await patch({ divorceDate: '2020-02-02' })).body.relationship).toMatchObject({ status: 'ex', divorceDate: '2020-02-02' });
+    // Volver a ser pareja borra el divorcio
+    expect((await patch({ unionStatus: 'current' })).body.relationship).toMatchObject({ status: 'current', divorceDate: null, marriageDate: '2018-09-01' });
+    expect((await patch({ marriageDate: '' })).body.relationship.marriageDate).toBeNull();
+
+    // Validaciones
+    await patch({ marriageDate: '2018-09-01' });
+    expect((await patch({ divorceDate: '2017-01-01' })).status).toBe(400);
+    expect((await patch({ marriageDate: '2999-01-01' })).status).toBe(400);
+    expect((await patch({ unionStatus: 'casados' })).status).toBe(400);
+    const badNew = await addPerson(auth, tree.id, { name: 'X', relation: 'partner', relativeId: root.id, marriageDate: '2010-01-01', divorceDate: '2000-01-01' });
+    expect(badNew.status).toBe(400);
+    expect((await full()).persons.some((p) => p.name === 'X')).toBe(false);
+
+    // Solo para parejas
+    const kid = (await addPerson(auth, tree.id, { name: 'Hijo', relation: 'child', relativeId: root.id })).body;
+    expect((await patch({ unionStatus: 'ex' }, kid.relationships[0].id)).status).toBe(400);
+    expect(kid.relationships[0].status).toBeUndefined();
+
+    const rels = (await full()).relationships.filter((r) => r.type === 'partner');
+    expect(rels.map((r) => r.status).sort()).toEqual(['current', 'ex']);
+  });
+});
