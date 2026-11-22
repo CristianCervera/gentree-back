@@ -37,7 +37,7 @@ export const serializePerson = (p) => ({
   // Solo el año: «1990»; fecha exacta: «1990-05-17»
   birthDate: p.birth_date ? (p.birth_precision === 'year' ? p.birth_date.slice(0, 4) : p.birth_date) : null,
   deceased: Boolean(p.deceased || p.death_date),
-  deathDate: p.death_date ?? null,
+  deathDate: p.death_date ? (p.death_precision === 'year' ? p.death_date.slice(0, 4) : p.death_date) : null,
   extramarital: Boolean(p.extramarital),
   description: p.description,
   photoUrl: p.photo_url,

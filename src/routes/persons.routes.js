@@ -35,22 +35,31 @@ const dateField = (invalid, future, required = null) => {
   return z.preprocess(emptyToNull, required ? date : date.nullable());
 };
 /**
- * Fecha de nacimiento obligatoria: exacta (AAAA-MM-DD) o solo el año (AAAA).
+ * Fecha exacta (AAAA-MM-DD) o solo el año (AAAA), no futura. Con `required` no se puede dejar en blanco.
  */
-export const birthDateField = z.preprocess(
-  emptyToNull,
-  z
-    .string({ error: (iss) => (iss.input == null ? 'La fecha de nacimiento es obligatoria' : 'Fecha de nacimiento no válida') })
+const partialDateField = (invalid, future, required = null) => {
+  const date = z
+    .string({ error: (iss) => (iss.input == null && required ? required : invalid) })
     .refine((v) => {
       if (/^\d{4}$/.test(v)) return Number(v) >= 1000;
       return /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
-    }, 'Fecha de nacimiento no válida')
-    .refine((v) => (v.length === 4 ? v <= today().slice(0, 4) : v <= today()), 'La fecha de nacimiento no puede ser futura'),
+    }, invalid)
+    .refine((v) => (v.length === 4 ? v <= today().slice(0, 4) : v <= today()), future);
+  return z.preprocess(emptyToNull, required ? date : date.nullable());
+};
+/** Fecha de nacimiento obligatoria: exacta o solo el año. */
+export const birthDateField = partialDateField(
+  'Fecha de nacimiento no válida',
+  'La fecha de nacimiento no puede ser futura',
+  'La fecha de nacimiento es obligatoria',
 );
 /** Columnas de la fecha de nacimiento: con solo el año se guarda el 1 de enero y la precisión «year». */
 export const birthToDb = (v) =>
   v.length === 4 ? { birth_date: `${v}-01-01`, birth_precision: 'year' } : { birth_date: v, birth_precision: 'day' };
-const deathDateField = dateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
+const deathDateField = partialDateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
+/** Columnas de la fecha de fallecimiento: con solo el año se guarda el 31 de diciembre y la precisión «year». */
+const deathToDb = (v) =>
+  !v ? { death_date: null, death_precision: 'day' } : v.length === 4 ? { death_date: `${v}-12-31`, death_precision: 'year' } : { death_date: v, death_precision: 'day' };
 const marriageDateField = dateField('Fecha de boda no válida', 'La fecha de boda no puede ser futura');
 const divorceDateField = dateField('Fecha de divorcio no válida', 'La fecha de divorcio no puede ser futura');
 const unionStatusField = z.preprocess(emptyToUndef, z.enum(['current', 'ex'], 'Estado de la relación no válido').optional());
@@ -67,9 +76,10 @@ const boolField = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? fal
 function lifeDates({ birthDate, deceased, deathDate }) {
   if (deceased === false) deathDate = null; // desmarcar «ha fallecido» borra la fecha
   else if (deathDate) deceased = true; // con fecha de fallecimiento, la persona ha fallecido
-  // Con solo el año de nacimiento, basta con que la muerte no sea de un año anterior
+  // Con solo el año (de nacimiento o de fallecimiento), basta con que la muerte no sea de un año anterior
   const birthStart = birthDate && birthDate.length === 4 ? `${birthDate}-01-01` : birthDate;
-  if (birthStart && deathDate && deathDate < birthStart) {
+  const deathEnd = deathDate && deathDate.length === 4 ? `${deathDate}-12-31` : deathDate;
+  if (birthStart && deathEnd && deathEnd < birthStart) {
     throw badRequest('La fecha de fallecimiento no puede ser anterior al nacimiento');
   }
   return { deceased, deathDate };
@@ -174,7 +184,7 @@ router.post(
           sex: data.sex ?? null,
           ...birthToDb(data.birthDate),
           deceased: Boolean(life.deceased),
-          death_date: life.deathDate ?? null,
+          ...deathToDb(life.deathDate),
           extramarital: Boolean(data.extramarital),
           description: data.description,
           photo_url: photoUrl,
@@ -219,7 +229,9 @@ router.patch(
         deathDate: data.deathDate !== undefined ? data.deathDate : person.death_date,
       });
       patch.deceased = Boolean(life.deceased);
-      patch.death_date = life.deathDate ?? null;
+      // La precisión solo cambia si llega una fecha nueva (o se borra)
+      if (data.deathDate !== undefined || !life.deathDate) Object.assign(patch, deathToDb(life.deathDate));
+      else patch.death_date = life.deathDate;
     }
     if (data.description !== undefined) patch.description = data.description;
     if (req.file) patch.photo_url = await storeUploadedPhoto(req);

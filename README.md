@@ -105,9 +105,10 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
 
-### Fecha de nacimiento: exacta o solo el año
-`birthDate` acepta `AAAA-MM-DD` o solo `AAAA`. Con solo el año se guarda el 1 de enero con `birth_precision = 'year'`
-y la API la devuelve como `AAAA`. La fecha de fallecimiento no puede ser de un año anterior.
+### Fechas de nacimiento y fallecimiento: exactas o solo el año
+`birthDate` y `deathDate` aceptan `AAAA-MM-DD` o solo `AAAA`. Con solo el año, el nacimiento se guarda el 1 de enero
+y el fallecimiento el 31 de diciembre (columnas `birth_precision` / `death_precision` = `'year'`), y la API los devuelve
+como `AAAA`. El fallecimiento no puede ser de un año anterior al nacimiento.
 
 ### Cambio de apellidos por herencia
 `PATCH /persons/:id` acepta `propagateSurnames: true`: el cambio de apellido se aplica también a quien lo lleva por
