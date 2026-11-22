@@ -468,3 +468,30 @@ describe('cambiar un apellido lo cambia en quienes lo heredan', () => {
     expect((await get()).Carmen).toBe('Lopés Vidal');
   });
 });
+
+describe('fecha de nacimiento: exacta o solo el año', () => {
+  it('acepta las dos formas y valida', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth, { name: 'Años', rootPerson: { name: 'Abuelo', birthDate: '1890' } });
+    const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
+    expect(root.birthDate).toBe('1890');
+
+    const p = (await addPerson(auth, tree.id, { name: 'Ana', birthDate: '1950' })).body.person;
+    expect(p.birthDate).toBe('1950');
+    const patch = (body) => api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(body);
+    expect((await patch({ birthDate: '1950-07-14' })).body.person.birthDate).toBe('1950-07-14');
+    expect((await patch({ birthDate: '1951' })).body.person.birthDate).toBe('1951');
+
+    // Fallecida el mismo año del nacimiento: válido; año anterior: no
+    expect((await patch({ deathDate: '1951-03-01' })).status).toBe(200);
+    expect((await patch({ deathDate: '1950-12-31' })).status).toBe(400);
+
+    const nextYear = String(new Date().getFullYear() + 1);
+    for (const bad of ['999', '19500', nextYear, '1950-02-30', '50']) {
+      expect((await patch({ birthDate: bad })).status, bad).toBe(400);
+    }
+    // Ordenación y edad siguen funcionando con multipart
+    const mp = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).field('birthDate', '1949');
+    expect(mp.body.person.birthDate).toBe('1949');
+  });
+});
