@@ -130,6 +130,34 @@ router.patch('/:treeId', async (req, res) => {
   res.json({ tree: serializeTree(updated) });
 });
 
+/**
+ * Posiciones manuales de las personas en el lienzo (al arrastrarlas).
+ * `positions`: [{ id, x, y }] fija la posición; con x/y a null vuelve a la disposición automática.
+ * `reset: true` devuelve a todas a la disposición automática.
+ */
+const coord = z.number().finite().min(-1e6).max(1e6).nullable();
+router.patch('/:treeId/layout', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const data = validate(
+    z.object({
+      positions: z.array(z.object({ id: z.uuid(), x: coord, y: coord })).max(1000).optional().default([]),
+      reset: z.boolean().optional(),
+    }),
+    req.body,
+  );
+  await db.transaction(async (trx) => {
+    if (data.reset) await trx('persons').where({ tree_id: tree.id }).update({ pos_x: null, pos_y: null });
+    for (const p of data.positions) {
+      const manual = p.x !== null && p.y !== null;
+      await trx('persons')
+        .where({ id: p.id, tree_id: tree.id })
+        .update({ pos_x: manual ? p.x : null, pos_y: manual ? p.y : null });
+    }
+  });
+  emitTreeChanged(tree.id, req.user.id);
+  res.json({ ok: true });
+});
+
 router.delete('/:treeId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'owner');
   const photos = await db('persons').where({ tree_id: tree.id }).whereNotNull('photo_url').pluck('photo_url');
