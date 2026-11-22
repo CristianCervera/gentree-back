@@ -105,6 +105,12 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
 
+### Hermanos sin padres en el árbol
+Las relaciones también pueden ser de tipo `sibling` (hermanos cuyos padres no están en el árbol). Al añadir un hermano
+(`relation: 'sibling'`) a alguien sin progenitores se crea esta relación; con progenitores, el nuevo hermano los comparte
+como siempre. `POST /relationships` acepta `type: 'sibling'`. Cuando se añade un progenitor a uno de estos hermanos,
+se asigna también a los demás (si caben) y la relación `sibling` se elimina, porque ya se deduce del progenitor común.
+
 ### Parejas: estado, boda y divorcio
 Las relaciones `partner` incluyen `status` (`current` | `ex`), `marriageDate` y `divorceDate`.
 

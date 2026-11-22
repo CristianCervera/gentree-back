@@ -30,8 +30,31 @@ async function isDescendant(trx, treeId, ancestorId, candidateId) {
   return false;
 }
 
-/** Crea la relación "parentId es progenitor de childId" validando las reglas del árbol. */
-export async function addParent(trx, treeId, parentId, childId) {
+/** Hermanos «explícitos» de una persona (relaciones de tipo sibling, de forma transitiva). */
+async function explicitSiblings(trx, treeId, personId) {
+  const rows = await trx('relationships').where({ tree_id: treeId, type: 'sibling' }).select('person_a_id', 'person_b_id');
+  const seen = new Set([personId]);
+  const stack = [personId];
+  while (stack.length) {
+    const id = stack.pop();
+    for (const r of rows) {
+      const other = r.person_a_id === id ? r.person_b_id : r.person_b_id === id ? r.person_a_id : null;
+      if (other && !seen.has(other)) {
+        seen.add(other);
+        stack.push(other);
+      }
+    }
+  }
+  seen.delete(personId);
+  return [...seen];
+}
+
+/**
+ * Crea la relación "parentId es progenitor de childId" validando las reglas del árbol.
+ * Si childId tenía hermanos sin padres en el árbol, el progenitor pasa también a ellos (son hermanos)
+ * y la relación de hermanos explícita ya no hace falta: se deduce del progenitor común.
+ */
+export async function addParent(trx, treeId, parentId, childId, { shareWithSiblings = true } = {}) {
   if (parentId === childId) throw badRequest('Una persona no puede ser su propio progenitor');
   const parents = await parentsOf(trx, childId);
   if (parents.includes(parentId)) throw conflict('Esa relación ya existe');
@@ -41,6 +64,45 @@ export async function addParent(trx, treeId, parentId, childId) {
   }
   const [rel] = await trx('relationships')
     .insert({ tree_id: treeId, type: 'parent', person_a_id: parentId, person_b_id: childId })
+    .returning('*');
+  if (shareWithSiblings) {
+    const siblings = await explicitSiblings(trx, treeId, childId);
+    for (const s of siblings) {
+      try {
+        await addParent(trx, treeId, parentId, s, { shareWithSiblings: false });
+      } catch {
+        // Ya tenía dos progenitores u otra regla lo impide: se queda con su relación de hermanos
+      }
+    }
+    // Las relaciones de hermanos entre quienes ahora comparten este progenitor sobran
+    const withParent = new Set(await trx('relationships').where({ type: 'parent', person_a_id: parentId }).pluck('person_b_id'));
+    const group = [childId, ...siblings].filter((id) => withParent.has(id));
+    if (group.length > 1) {
+      await trx('relationships')
+        .where({ tree_id: treeId, type: 'sibling' })
+        .whereIn('person_a_id', group)
+        .whereIn('person_b_id', group)
+        .del();
+    }
+  }
+  return rel;
+}
+
+/** Crea una relación de hermanos explícita (para hermanos sin padres en el árbol). */
+export async function addSibling(trx, treeId, aId, bId) {
+  if (aId === bId) throw badRequest('Una persona no puede ser hermana de sí misma');
+  const [a, b] = [aId, bId].sort();
+  const [pa, pb] = await Promise.all([parentsOf(trx, a), parentsOf(trx, b)]);
+  if (pa.some((p) => pb.includes(p)) || (await explicitSiblings(trx, treeId, a)).includes(b)) {
+    throw conflict('Ya son hermanos');
+  }
+  const direct = await trx('relationships')
+    .whereIn('type', ['parent', 'partner'])
+    .andWhere((q) => q.where({ person_a_id: a, person_b_id: b }).orWhere({ person_a_id: b, person_b_id: a }))
+    .first();
+  if (direct) throw badRequest('Esas personas ya están relacionadas de otra forma');
+  const [rel] = await trx('relationships')
+    .insert({ tree_id: treeId, type: 'sibling', person_a_id: a, person_b_id: b })
     .returning('*');
   return rel;
 }
@@ -100,9 +162,8 @@ export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { 
       return [await addPartner(trx, treeId, newId, relativeId, union)];
     case 'sibling': {
       const parents = await parentsOf(trx, relativeId);
-      if (!parents.length) {
-        throw badRequest('Para añadir un hermano/a, primero añade al menos un progenitor a esta persona');
-      }
+      // Sin padres en el árbol: se guarda como hermanos directamente
+      if (!parents.length) return [await addSibling(trx, treeId, newId, relativeId)];
       const rels = [];
       for (const p of parents) rels.push(await addParent(trx, treeId, p, newId));
       return rels;

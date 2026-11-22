@@ -62,8 +62,10 @@ describe('árboles y personas', () => {
     expect(sib.status).toBe(201);
     expect(sib.body.relationships).toHaveLength(2);
 
+    // Sin padres en el árbol: relación de hermanos directa
     const noParents = await addPerson(auth, tree.id, { name: 'Tío', relation: 'sibling', relativeId: mom.id });
-    expect(noParents.status).toBe(400);
+    expect(noParents.status).toBe(201);
+    expect(noParents.body.relationships).toMatchObject([{ type: 'sibling' }]);
 
     const wife = (await addPerson(auth, tree.id, { name: 'Esposa', relation: 'partner', relativeId: rootId })).body.person;
     const kid = await addPerson(auth, tree.id, { name: 'Hijo', relation: 'child', relativeId: rootId, otherParentId: wife.id });
@@ -76,8 +78,8 @@ describe('árboles y personas', () => {
     expect(cycle.status).toBe(400);
 
     const full = await api().get(`/api/trees/${tree.id}`).set(auth);
-    expect(full.body.persons).toHaveLength(6);
-    expect(full.body.relationships).toHaveLength(8);
+    expect(full.body.persons).toHaveLength(7);
+    expect(full.body.relationships).toHaveLength(9);
 
     // borrar persona borra sus relaciones
     expect((await api().delete(`/api/trees/${tree.id}/persons/${mom.id}`).set(auth)).status).toBe(204);
@@ -362,5 +364,53 @@ describe('hijos fuera del matrimonio', () => {
     expect(normal.extramarital).toBe(false);
     const upd = await api().patch(`/api/trees/${tree.id}/persons/${kid.id}`).set(auth).field('extramarital', 'false');
     expect(upd.body.person.extramarital).toBe(false);
+  });
+});
+
+describe('hermanos sin padres en el árbol', () => {
+  it('se relacionan directamente y, al añadir un progenitor, lo comparten', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const full = async () => (await api().get(`/api/trees/${tree.id}`).set(auth)).body;
+    const ana = tree.rootPersonId;
+    const luis = (await addPerson(auth, tree.id, { name: 'Luis', relation: 'sibling', relativeId: ana })).body.person;
+    // Hermano de un hermano: forman un grupo
+    const eva = (await addPerson(auth, tree.id, { name: 'Eva', relation: 'sibling', relativeId: luis.id })).body.person;
+    let rels = (await full()).relationships;
+    expect(rels.filter((r) => r.type === 'sibling')).toHaveLength(2);
+
+    // Duplicado (incluso transitivo) y relaciones imposibles
+    const link = (a, b) => api().post(`/api/trees/${tree.id}/relationships`).set(auth).send({ type: 'sibling', personAId: a, personBId: b });
+    expect((await link(ana, eva.id)).status).toBe(409);
+    expect((await link(ana, ana)).status).toBe(400);
+    const wife = (await addPerson(auth, tree.id, { name: 'Esposa', relation: 'partner', relativeId: ana })).body.person;
+    expect((await link(ana, wife.id)).status).toBe(400);
+
+    // Se añade la madre de Luis: pasa a ser madre de los tres y sobran las relaciones de hermanos
+    const mom = (await addPerson(auth, tree.id, { name: 'Madre', sex: 'female', relation: 'parent', relativeId: luis.id })).body.person;
+    rels = (await full()).relationships;
+    const kidsOfMom = rels.filter((r) => r.type === 'parent' && r.personAId === mom.id).map((r) => r.personBId).sort();
+    expect(kidsOfMom).toEqual([ana, luis.id, eva.id].sort());
+    expect(rels.filter((r) => r.type === 'sibling')).toHaveLength(0);
+    // Y ahora un hermano nuevo hereda a la madre como siempre
+    const sib = (await addPerson(auth, tree.id, { name: 'Pablo', relation: 'sibling', relativeId: ana })).body;
+    expect(sib.relationships).toMatchObject([{ type: 'parent', personAId: mom.id }]);
+  });
+
+  it('si un hermano ya tiene dos progenitores, conserva la relación de hermanos', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const ana = tree.rootPersonId;
+    const luis = (await addPerson(auth, tree.id, { name: 'Luis' })).body.person;
+    // Luis ya tiene sus dos progenitores; Ana, ninguno
+    await addPerson(auth, tree.id, { name: 'Q1', sex: 'male', relation: 'parent', relativeId: luis.id });
+    await addPerson(auth, tree.id, { name: 'Q2', sex: 'female', relation: 'parent', relativeId: luis.id });
+    const link = await api().post(`/api/trees/${tree.id}/relationships`).set(auth).send({ type: 'sibling', personAId: ana, personBId: luis.id });
+    expect(link.status).toBe(201);
+    // Un progenitor nuevo de Ana no cabe en Luis: se queda con la relación de hermanos
+    const p1 = (await addPerson(auth, tree.id, { name: 'P1', sex: 'male', relation: 'parent', relativeId: ana })).body.person;
+    const rels = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.relationships;
+    expect(rels.filter((r) => r.type === 'sibling')).toHaveLength(1);
+    expect(rels.some((r) => r.type === 'parent' && r.personAId === p1.id && r.personBId === luis.id)).toBe(false);
   });
 });

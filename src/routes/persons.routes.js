@@ -4,7 +4,7 @@ import { db } from '../db/knex.js';
 import { validate } from '../utils/validate.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
-import { addParent, addPartner, getPersonInTree, linkNewPerson, unionData } from '../services/relations.js';
+import { addParent, addPartner, addSibling, getPersonInTree, linkNewPerson, unionData } from '../services/relations.js';
 import { uploadPhoto } from '../middleware/upload.js';
 import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
@@ -230,7 +230,7 @@ router.delete('/persons/:personId', async (req, res) => {
 /* ---------- Relaciones entre personas existentes ---------- */
 
 const relSchema = z.object({
-  type: z.enum(['parent', 'partner']),
+  type: z.enum(['parent', 'partner', 'sibling']),
   personAId: z.uuid(),
   personBId: z.uuid(),
   ...unionFields,
@@ -245,7 +245,9 @@ router.post('/relationships', async (req, res) => {
     const r =
       data.type === 'parent'
         ? await addParent(trx, tree.id, data.personAId, data.personBId)
-        : await addPartner(trx, tree.id, data.personAId, data.personBId, unionOf(data));
+        : data.type === 'sibling'
+          ? await addSibling(trx, tree.id, data.personAId, data.personBId)
+          : await addPartner(trx, tree.id, data.personAId, data.personBId, unionOf(data));
     await touchTree(trx, tree.id);
     return r;
   });
