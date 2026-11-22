@@ -19,19 +19,25 @@ const emptyToUndef = (v) => (v === '' || v === null ? undefined : v);
 const surname = z.string().trim().max(80, 'Los apellidos no pueden superar 80 caracteres');
 const emptyToNull = (v) => (v === '' || v === 'null' ? null : v);
 const today = () => new Date().toISOString().slice(0, 10);
-const sexField = z.preprocess(emptyToNull, z.enum(['female', 'male'], 'Sexo no válido').nullable());
-/** Fecha AAAA-MM-DD real (no 30 de febrero) y no futura. */
-const dateField = (invalid, future) =>
-  z.preprocess(
-    emptyToNull,
-    z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, invalid)
-      .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), invalid)
-      .refine((d) => d <= today(), future)
-      .nullable(),
-  );
-const birthDateField = dateField('Fecha de nacimiento no válida', 'La fecha de nacimiento no puede ser futura');
+/** Sexo obligatorio: hombre o mujer. No se puede dejar en blanco. */
+export const sexField = z.preprocess(
+  emptyToNull,
+  z.enum(['female', 'male'], { error: (iss) => (iss.input == null ? 'Indica si es hombre o mujer' : 'Sexo no válido') }),
+);
+/** Fecha AAAA-MM-DD real (no 30 de febrero) y no futura. Con `required`, no se puede dejar en blanco. */
+const dateField = (invalid, future, required = null) => {
+  const date = z
+    .string({ error: (iss) => (iss.input == null && required ? required : invalid) })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, invalid)
+    .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), invalid)
+    .refine((d) => d <= today(), future);
+  return z.preprocess(emptyToNull, required ? date : date.nullable());
+};
+export const birthDateField = dateField(
+  'Fecha de nacimiento no válida',
+  'La fecha de nacimiento no puede ser futura',
+  'La fecha de nacimiento es obligatoria',
+);
 const deathDateField = dateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
 const boolField = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean());
 
@@ -56,8 +62,8 @@ const createSchema = z.object({
   name: personFields.name,
   firstSurname: personFields.firstSurname.optional(),
   secondSurname: personFields.secondSurname.optional(),
-  sex: sexField.optional(),
-  birthDate: birthDateField.optional(),
+  sex: sexField,
+  birthDate: birthDateField,
   deceased: boolField.optional(),
   deathDate: deathDateField.optional(),
   description: personFields.description.optional().default(''),
