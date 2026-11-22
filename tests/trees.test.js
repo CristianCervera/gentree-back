@@ -201,7 +201,7 @@ describe('sexo y fecha de nacimiento', () => {
     const mp = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).field('sex', 'male').field('birthDate', '2000-02-29');
     expect(mp.body.person).toMatchObject({ sex: 'male', birthDate: '2000-02-29' });
 
-    for (const bad of [{ sex: 'x' }, { birthDate: '2999-01-01' }, { birthDate: '2023-02-30' }, { birthDate: '12/03/1990' }]) {
+    for (const bad of [{ sex: 'x' }, { sex: 'other' }, { birthDate: '2999-01-01' }, { birthDate: '2023-02-30' }, { birthDate: '12/03/1990' }]) {
       expect((await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(bad)).status, JSON.stringify(bad)).toBe(400);
     }
   });

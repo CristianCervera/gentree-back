@@ -36,7 +36,7 @@ export const fullName = (p) => [p.name, p.first_surname ?? p.firstSurname, p.sec
  * - progenitor: si es hombre, el primer apellido de la persona; si es mujer, el segundo.
  *   Sin sexo indicado, el apellido que aún no aporte ningún otro progenitor.
  * - pareja: ninguno.
- * Las personas usan las claves firstSurname, secondSurname y sex ('female' | 'male' | 'other').
+ * Las personas usan las claves firstSurname, secondSurname y sex ('female' | 'male').
  */
 export function suggestSurnames({ relation, relative, otherParent = null, parents = [], sex = null }) {
   const none = { firstSurname: '', secondSurname: '' };
