@@ -8,7 +8,7 @@ import { getTreeAccess } from '../services/treeAccess.js';
 import { emitToUser, emitTreeChanged } from '../realtime.js';
 import { publicUser, serializePerson, serializeRelationship, serializeTree } from '../utils/serializers.js';
 import { removePhoto } from '../services/storage.js';
-import personsRouter, { birthDateField, sexField } from './persons.routes.js';
+import personsRouter, { birthDateField, birthToDb, sexField } from './persons.routes.js';
 import { splitFullName } from '../utils/names.js';
 
 const router = Router();
@@ -83,7 +83,7 @@ router.post('/', async (req, res) => {
       first_surname: n.firstSurname,
       second_surname: n.secondSurname,
       sex: data.rootPerson.sex,
-      birth_date: data.rootPerson.birthDate,
+      ...birthToDb(data.rootPerson.birthDate),
       description: data.rootPerson?.description || '',
       photo_url: data.startFrom === 'self' ? req.user.avatar_url : null,
     };

@@ -34,11 +34,22 @@ const dateField = (invalid, future, required = null) => {
     .refine((d) => d <= today(), future);
   return z.preprocess(emptyToNull, required ? date : date.nullable());
 };
-export const birthDateField = dateField(
-  'Fecha de nacimiento no válida',
-  'La fecha de nacimiento no puede ser futura',
-  'La fecha de nacimiento es obligatoria',
+/**
+ * Fecha de nacimiento obligatoria: exacta (AAAA-MM-DD) o solo el año (AAAA).
+ */
+export const birthDateField = z.preprocess(
+  emptyToNull,
+  z
+    .string({ error: (iss) => (iss.input == null ? 'La fecha de nacimiento es obligatoria' : 'Fecha de nacimiento no válida') })
+    .refine((v) => {
+      if (/^\d{4}$/.test(v)) return Number(v) >= 1000;
+      return /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+    }, 'Fecha de nacimiento no válida')
+    .refine((v) => (v.length === 4 ? v <= today().slice(0, 4) : v <= today()), 'La fecha de nacimiento no puede ser futura'),
 );
+/** Columnas de la fecha de nacimiento: con solo el año se guarda el 1 de enero y la precisión «year». */
+export const birthToDb = (v) =>
+  v.length === 4 ? { birth_date: `${v}-01-01`, birth_precision: 'year' } : { birth_date: v, birth_precision: 'day' };
 const deathDateField = dateField('Fecha de fallecimiento no válida', 'La fecha de fallecimiento no puede ser futura');
 const marriageDateField = dateField('Fecha de boda no válida', 'La fecha de boda no puede ser futura');
 const divorceDateField = dateField('Fecha de divorcio no válida', 'La fecha de divorcio no puede ser futura');
@@ -56,7 +67,9 @@ const boolField = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? fal
 function lifeDates({ birthDate, deceased, deathDate }) {
   if (deceased === false) deathDate = null; // desmarcar «ha fallecido» borra la fecha
   else if (deathDate) deceased = true; // con fecha de fallecimiento, la persona ha fallecido
-  if (birthDate && deathDate && deathDate < birthDate) {
+  // Con solo el año de nacimiento, basta con que la muerte no sea de un año anterior
+  const birthStart = birthDate && birthDate.length === 4 ? `${birthDate}-01-01` : birthDate;
+  if (birthStart && deathDate && deathDate < birthStart) {
     throw badRequest('La fecha de fallecimiento no puede ser anterior al nacimiento');
   }
   return { deceased, deathDate };
@@ -159,7 +172,7 @@ router.post(
           first_surname: surnames.firstSurname,
           second_surname: surnames.secondSurname,
           sex: data.sex ?? null,
-          birth_date: data.birthDate ?? null,
+          ...birthToDb(data.birthDate),
           deceased: Boolean(life.deceased),
           death_date: life.deathDate ?? null,
           extramarital: Boolean(data.extramarital),
@@ -197,7 +210,7 @@ router.patch(
     if (data.secondSurname !== undefined) patch.second_surname = data.secondSurname;
     if (data.sex !== undefined) patch.sex = data.sex;
     if (data.extramarital !== undefined) patch.extramarital = data.extramarital;
-    if (data.birthDate !== undefined) patch.birth_date = data.birthDate;
+    if (data.birthDate !== undefined) Object.assign(patch, birthToDb(data.birthDate));
     if (data.deceased !== undefined || data.deathDate !== undefined || data.birthDate !== undefined) {
       // Se valida contra los valores finales (lo enviado o, si no, lo que ya tenía la persona)
       const life = lifeDates({
