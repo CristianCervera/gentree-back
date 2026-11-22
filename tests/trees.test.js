@@ -495,3 +495,24 @@ describe('fecha de nacimiento: exacta o solo el año', () => {
     expect(mp.body.person.birthDate).toBe('1949');
   });
 });
+
+describe('fecha de fallecimiento: exacta o solo el año', () => {
+  it('acepta las dos formas, valida y conserva la precisión', async () => {
+    const { auth } = await registerUser();
+    const tree = await createTree(auth);
+    const p = (await addPerson(auth, tree.id, { name: 'Abuela', birthDate: '1920', deathDate: '1998' })).body.person;
+    expect(p).toMatchObject({ birthDate: '1920', deathDate: '1998', deceased: true });
+    const patch = (body) => api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(body);
+    // Editar otra cosa no cambia la precisión
+    expect((await patch({ description: 'x' })).body.person.deathDate).toBe('1998');
+    expect((await patch({ deathDate: '1998-03-04' })).body.person.deathDate).toBe('1998-03-04');
+    expect((await patch({ deathDate: '1999' })).body.person.deathDate).toBe('1999');
+    // Mismo año que el nacimiento, aunque el nacimiento sea una fecha exacta posterior al 1 de enero
+    expect((await patch({ birthDate: '1999-11-20', deathDate: '1999' })).status).toBe(200);
+    expect((await patch({ deathDate: '1998' })).status).toBe(400);
+    const nextYear = String(new Date().getFullYear() + 1);
+    expect((await patch({ deathDate: nextYear })).status).toBe(400);
+    // Desmarcar «ha fallecido» borra la fecha
+    expect((await patch({ deceased: false })).body.person).toMatchObject({ deceased: false, deathDate: null });
+  });
+});
