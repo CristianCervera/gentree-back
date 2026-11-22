@@ -8,7 +8,7 @@ import { getTreeAccess } from '../services/treeAccess.js';
 import { emitToUser, emitTreeChanged } from '../realtime.js';
 import { publicUser, serializePerson, serializeRelationship, serializeTree } from '../utils/serializers.js';
 import { removePhoto } from '../services/storage.js';
-import personsRouter from './persons.routes.js';
+import personsRouter, { birthDateField, sexField } from './persons.routes.js';
 import { splitFullName } from '../utils/names.js';
 
 const router = Router();
@@ -23,17 +23,13 @@ const createSchema = treeSchema.extend({
   startFrom: z.enum(['self', 'other']).default('self'),
   rootPerson: z
     .object({
-      name: z.string().trim().min(1, 'El nombre de la persona es obligatorio').max(120),
+      name: z.string().trim().max(120).optional(), // con «desde mí» se toma el nombre de la cuenta
       firstSurname: z.string().trim().max(80).optional(),
       secondSurname: z.string().trim().max(80).optional(),
-      sex: z.preprocess((v) => (v === '' ? null : v), z.enum(['female', 'male']).nullable().optional()),
-      birthDate: z.preprocess(
-        (v) => (v === '' ? null : v),
-        z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de nacimiento no válida').nullable().optional(),
-      ),
+      sex: sexField,
+      birthDate: birthDateField,
       description: z.string().trim().max(2000).optional().default(''),
-    })
-    .optional(),
+    }, { error: 'Indica los datos de la primera persona del árbol' }),
 });
 
 async function treeSummaries(query) {
@@ -69,7 +65,7 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const data = validate(createSchema, req.body);
-  if (data.startFrom === 'other' && !data.rootPerson) throw badRequest('Indica la persona con la que empieza el árbol');
+  if (data.startFrom === 'other' && !data.rootPerson.name) throw badRequest('El nombre de la persona es obligatorio');
 
   const result = await db.transaction(async (trx) => {
     const [tree] = await trx('trees')
@@ -77,7 +73,7 @@ router.post('/', async (req, res) => {
       .returning('*');
     // Desde uno mismo se usa el nombre de la cuenta. Si no llegan los apellidos por separado,
     // se deducen del nombre completo ("Ana García López" → Ana / García / López).
-    const base = data.startFrom === 'self' ? { name: req.user.display_name, ...data.rootPerson } : data.rootPerson;
+    const base = { ...data.rootPerson, name: data.rootPerson.name || req.user.display_name };
     const n =
       base.firstSurname !== undefined || base.secondSurname !== undefined
         ? { name: base.name, firstSurname: base.firstSurname ?? '', secondSurname: base.secondSurname ?? '' }
@@ -86,8 +82,8 @@ router.post('/', async (req, res) => {
       name: n.name || base.name,
       first_surname: n.firstSurname,
       second_surname: n.secondSurname,
-      sex: data.rootPerson?.sex ?? null,
-      birth_date: data.rootPerson?.birthDate ?? null,
+      sex: data.rootPerson.sex,
+      birth_date: data.rootPerson.birthDate,
       description: data.rootPerson?.description || '',
       photo_url: data.startFrom === 'self' ? req.user.avatar_url : null,
     };

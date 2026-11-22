@@ -4,13 +4,17 @@ import { api, db, registerUser, resetDb } from './helpers.js';
 beforeEach(resetDb);
 afterAll(() => db.destroy());
 
+// El sexo y la fecha de nacimiento son obligatorios: los tests que no los indican usan estos
+const LIFE = { sex: 'female', birthDate: '1990-01-01' };
+const withLife = (body) => ({ ...LIFE, ...body });
+
 async function createTree(auth, body = { name: 'Familia' }) {
-  const res = await api().post('/api/trees').set(auth).send(body);
+  const res = await api().post('/api/trees').set(auth).send({ ...body, rootPerson: withLife(body.rootPerson) });
   expect(res.status).toBe(201);
   return res.body.tree;
 }
 
-const addPerson = (auth, treeId, body) => api().post(`/api/trees/${treeId}/persons`).set(auth).send(body);
+const addPerson = (auth, treeId, body) => api().post(`/api/trees/${treeId}/persons`).set(auth).send(withLife(body));
 
 describe('árboles y personas', () => {
   it('crea un árbol partiendo de uno mismo', async () => {
@@ -86,14 +90,14 @@ describe('árboles y personas', () => {
     const tree = await createTree(auth);
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
     const res = await api().post(`/api/trees/${tree.id}/persons`).set(auth)
-      .field('name', 'Con foto').field('description', 'hola')
+      .field('name', 'Con foto').field('description', 'hola').field('sex', 'male').field('birthDate', '1950-04-01')
       .attach('photo', png, { filename: 'a.png', contentType: 'image/png' });
     expect(res.status).toBe(201);
     expect(res.body.person.photoUrl).toMatch(/^\/uploads\/.+\.png$/);
     expect((await api().get(res.body.person.photoUrl)).status).toBe(200);
 
     const bad = await api().post(`/api/trees/${tree.id}/persons`).set(auth)
-      .field('name', 'X').attach('photo', Buffer.from('hola'), { filename: 'a.txt', contentType: 'text/plain' });
+      .field('name', 'X').field('sex', 'male').field('birthDate', '1950-04-01').attach('photo', Buffer.from('hola'), { filename: 'a.txt', contentType: 'text/plain' });
     expect(bad.status).toBe(400);
 
     const noName = await api().post(`/api/trees/${tree.id}/persons`).set(auth).field('name', '  ');
@@ -163,9 +167,9 @@ describe('apellidos', () => {
     const root = (await api().get(`/api/trees/${tree.id}`).set(auth)).body.persons[0];
     expect(root).toMatchObject({ name: 'Ana', firstSurname: 'García', secondSurname: 'López' });
 
-    const p1 = (await addPerson(auth, tree.id, { name: 'José', relation: 'parent', relativeId: root.id })).body.person;
+    const p1 = (await addPerson(auth, tree.id, { name: 'José', sex: 'male', relation: 'parent', relativeId: root.id })).body.person;
     expect(p1).toMatchObject({ firstSurname: 'García', secondSurname: '' });
-    const p2 = (await addPerson(auth, tree.id, { name: 'Carmen', relation: 'parent', relativeId: root.id })).body.person;
+    const p2 = (await addPerson(auth, tree.id, { name: 'Carmen', sex: 'female', relation: 'parent', relativeId: root.id })).body.person;
     expect(p2).toMatchObject({ firstSurname: 'López', secondSurname: '' });
 
     const sib = (await addPerson(auth, tree.id, { name: 'Luis', relation: 'sibling', relativeId: root.id })).body.person;
@@ -195,8 +199,18 @@ describe('sexo y fecha de nacimiento', () => {
     const full = await api().get(`/api/trees/${tree.id}`).set(auth);
     expect(full.body.persons.find((x) => x.id === p.id)).toMatchObject({ sex: 'female', birthDate: '1990-03-12' });
 
-    const upd = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send({ sex: '', birthDate: '' });
-    expect(upd.body.person).toMatchObject({ sex: null, birthDate: null });
+    // Son obligatorios: no se pueden dejar en blanco
+    for (const empty of [{ sex: '' }, { birthDate: '' }, { sex: null }]) {
+      const res = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send(empty);
+      expect(res.status, JSON.stringify(empty)).toBe(400);
+    }
+    const missing = await api().post(`/api/trees/${tree.id}/persons`).set(auth).send({ name: 'Sin datos' });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error).toMatch(/hombre o mujer|fecha de nacimiento/);
+    const noRoot = await api().post('/api/trees').set(auth).send({ name: 'Sin raíz' });
+    expect(noRoot.status).toBe(400);
+    // Se puede editar otra cosa sin reenviarlos
+    expect((await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).send({ description: 'x' })).status).toBe(200);
     // multipart: llegan como texto
     const mp = await api().patch(`/api/trees/${tree.id}/persons/${p.id}`).set(auth).field('sex', 'male').field('birthDate', '2000-02-29');
     expect(mp.body.person).toMatchObject({ sex: 'male', birthDate: '2000-02-29' });

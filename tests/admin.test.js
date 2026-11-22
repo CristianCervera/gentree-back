@@ -26,7 +26,7 @@ describe('panel de administración', () => {
   it('lista, busca y filtra usuarios con sus cifras', async () => {
     const admin = await withRole('admin');
     const ana = await registerUser({ displayName: 'Ana Buscable' });
-    await api().post('/api/trees').set(ana.auth).send({ name: 'Árbol de Ana' });
+    await api().post('/api/trees').set(ana.auth).send({ name: 'Árbol de Ana', rootPerson: { sex: 'female', birthDate: '1980-01-01' } });
     const res = await api().get('/api/admin/users?q=buscable').set(admin.auth);
     expect(res.body.total).toBe(1);
     expect(res.body.users[0]).toMatchObject({ displayName: 'Ana Buscable', trees: 1, persons: 1, role: 'user', disabled: false });
@@ -66,7 +66,7 @@ describe('panel de administración', () => {
   it('restablecer contraseña, eliminar usuario y árbol, y registro de actividad', async () => {
     const superA = await withRole('superadmin');
     const luis = await registerUser({ username: 'luis' });
-    const tree = (await api().post('/api/trees').set(luis.auth).send({ name: 'De Luis' })).body.tree;
+    const tree = (await api().post('/api/trees').set(luis.auth).send({ name: 'De Luis', rootPerson: { sex: 'male', birthDate: '1980-01-01' } })).body.tree;
 
     const reset = await api().post(`/api/admin/users/${luis.user.id}/reset-password`).set(superA.auth);
     expect(reset.body.password).toMatch(/^[a-zA-Z2-9]{14}$/);
@@ -75,7 +75,7 @@ describe('panel de administración', () => {
     // La administración ve cualquier árbol, solo en lectura
     const view = await api().get(`/api/trees/${tree.id}`).set(superA.auth);
     expect(view.body.tree.role).toBe('viewer');
-    expect((await api().post(`/api/trees/${tree.id}/persons`).set(superA.auth).send({ name: 'X' })).status).toBe(403);
+    expect((await api().post(`/api/trees/${tree.id}/persons`).set(superA.auth).send({ name: 'X', sex: 'male', birthDate: '1980-01-01' })).status).toBe(403);
 
     const trees = await api().get('/api/admin/trees?q=luis').set(superA.auth);
     expect(trees.body.trees[0]).toMatchObject({ name: 'De Luis', personCount: 1, owner: { username: 'luis' } });
