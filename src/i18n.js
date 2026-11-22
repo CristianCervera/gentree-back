@@ -69,6 +69,7 @@ const en = {
   'No puedes hacer esto con tu propia cuenta': 'You cannot do this with your own account',
   'Solo un superadministrador puede gestionar a otros administradores': 'Only a super administrator can manage other administrators',
   'Sexo no válido': 'Invalid sex',
+  'Color no válido': 'Invalid color',
   'Fecha de boda no válida': 'Invalid wedding date',
   'La fecha de boda no puede ser futura': 'The wedding date can’t be in the future',
   'Fecha de divorcio no válida': 'Invalid divorce date',
