@@ -11,6 +11,7 @@ import { publicUser, serializePerson, serializeRelationship, serializeTree } fro
 import { removePhoto } from '../services/storage.js';
 import personsRouter, { birthDateField, birthToDb, sexField } from './persons.routes.js';
 import { splitFullName } from '../utils/names.js';
+import { MAX_SOURCES, getPersonInScope, roleIn, sourceIdsOf, sourcesFor, visibleScope } from '../services/treeScope.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -22,6 +23,8 @@ const treeSchema = z.object({
 
 const createSchema = treeSchema.extend({
   startFrom: z.enum(['self', 'other']).default('self'),
+  // Árbol combinado: árboles que incluye (en ese caso la primera persona es opcional)
+  sources: z.array(z.uuid()).max(MAX_SOURCES, `Puedes combinar como máximo ${MAX_SOURCES} árboles`).optional().default([]),
   rootPerson: z
     .object({
       name: z.string().trim().max(120).optional(), // con «desde mí» se toma el nombre de la cuenta
@@ -30,14 +33,24 @@ const createSchema = treeSchema.extend({
       sex: sexField,
       birthDate: birthDateField.optional(),
       description: z.string().trim().max(2000).optional().default(''),
-    }, { error: 'Indica los datos de la primera persona del árbol' }),
+    }, { error: 'Indica los datos de la primera persona del árbol' })
+    .optional(),
 });
+
+/** Comprueba que el usuario puede incluir ese árbol en `treeId` (acceso, no repetido, no él mismo). */
+async function checkSource(trx, treeId, sourceId, user) {
+  if (sourceId === treeId) throw badRequest('Un árbol no puede incluirse a sí mismo');
+  const source = await trx('trees').where({ id: sourceId }).first();
+  if (!source || !(await roleIn(trx, source, user))) throw badRequest('No tienes acceso a ese árbol');
+  return source;
+}
 
 async function treeSummaries(query) {
   return query
     .select(
       't.*',
       db.raw('(SELECT count(*)::int FROM persons p WHERE p.tree_id = t.id) AS person_count'),
+      db.raw('(SELECT count(*)::int FROM tree_sources s WHERE s.tree_id = t.id) AS source_count'),
       'u.username as owner_username',
       'u.display_name as owner_display_name',
       'u.avatar_url as owner_avatar_url',
@@ -50,6 +63,7 @@ const summary = (t, role) => ({
   ...serializeTree(t),
   role,
   personCount: t.person_count,
+  sourceCount: t.source_count,
   owner: { id: t.owner_id, username: t.owner_username, displayName: t.owner_display_name, avatarUrl: t.owner_avatar_url },
 });
 
@@ -66,12 +80,17 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const data = validate(createSchema, req.body);
-  if (data.startFrom === 'other' && !data.rootPerson.name) throw badRequest('El nombre de la persona es obligatorio');
+  const sources = [...new Set(data.sources)];
+  if (!data.rootPerson && !sources.length) throw badRequest('Elige al menos un árbol para combinar o indica la primera persona');
+  if (data.rootPerson && data.startFrom === 'other' && !data.rootPerson.name) throw badRequest('El nombre de la persona es obligatorio');
+  for (const id of sources) await checkSource(db, null, id, req.user);
 
   const result = await db.transaction(async (trx) => {
     const [tree] = await trx('trees')
       .insert({ owner_id: req.user.id, name: data.name, description: data.description })
       .returning('*');
+    for (const id of sources) await trx('tree_sources').insert({ tree_id: tree.id, source_tree_id: id, added_by: req.user.id });
+    if (!data.rootPerson) return tree;
     // Desde uno mismo se usa el nombre de la cuenta. Si no llegan los apellidos por separado,
     // se deducen del nombre completo ("Ana García López" → Ana / García / López).
     const base = { ...data.rootPerson, name: data.rootPerson.name || req.user.display_name };
@@ -95,19 +114,84 @@ router.post('/', async (req, res) => {
   res.status(201).json({ tree: { ...serializeTree(result), role: 'owner' } });
 });
 
-/** Árbol completo: datos, personas, relaciones y rol del usuario. */
+/**
+ * Árbol completo: datos, personas, relaciones y rol del usuario.
+ * Si combina otros árboles, incluye en directo sus personas y relaciones (las de las fuentes que el
+ * usuario puede ver): cada persona y relación lleva `treeId`, el árbol donde está guardada.
+ */
 router.get('/:treeId', async (req, res) => {
   const { tree, role } = await getTreeAccess(req.params.treeId, req.user);
-  const [persons, relationships, owner] = await Promise.all([
-    db('persons').where({ tree_id: tree.id }).orderBy('created_at'),
-    db('relationships').where({ tree_id: tree.id }).orderBy('created_at'),
+  const sources = await sourcesFor(db, tree.id, req.user);
+  const scope = [tree.id, ...sources.filter((x) => x.accessible).map((x) => x.tree.id)];
+  const [persons, relationships, owner, positions] = await Promise.all([
+    db('persons').whereIn('tree_id', scope).orderBy('created_at'),
+    db('relationships').whereIn('tree_id', scope).orderBy('created_at'),
     db('users').where({ id: tree.owner_id }).first(),
+    db('tree_positions').where({ tree_id: tree.id }),
   ]);
+  // Las personas de otros árboles usan la posición guardada en este árbol, no la de su árbol
+  const pos = new Map(positions.map((p) => [p.person_id, p]));
+  const ids = new Set(persons.map((p) => p.id));
+  const personOut = persons.map((p) => {
+    if (p.tree_id === tree.id) return serializePerson(p);
+    const at = pos.get(p.id);
+    return serializePerson({ ...p, pos_x: at?.x ?? null, pos_y: at?.y ?? null });
+  });
+  // Sin relaciones con personas que este usuario no puede ver, ni duplicadas entre árboles
+  const seen = new Set();
+  const relOut = [];
+  for (const r of relationships) {
+    const key = `${r.type}:${r.person_a_id}:${r.person_b_id}`;
+    if (!ids.has(r.person_a_id) || !ids.has(r.person_b_id) || seen.has(key)) continue;
+    seen.add(key);
+    relOut.push(serializeRelationship(r));
+  }
+  const counts = await db('persons').whereIn('tree_id', sources.map((x) => x.tree.id)).groupBy('tree_id').select('tree_id').count('* as n');
+  const countOf = new Map(counts.map((c) => [c.tree_id, Number(c.n)]));
   res.json({
     tree: { ...serializeTree(tree), role, owner: publicUser(owner) },
-    persons: persons.map(serializePerson),
-    relationships: relationships.map(serializeRelationship),
+    sources: sources.map((x) => ({
+      id: x.tree.id,
+      accessible: x.accessible,
+      // De un árbol al que no tienes acceso solo se sabe que existe
+      ...(x.accessible && { name: x.tree.name, ownerName: x.tree.owner_display_name, personCount: countOf.get(x.tree.id) || 0 }),
+    })),
+    persons: personOut,
+    relationships: relOut,
   });
+});
+
+/* ---------- Árboles combinados ---------- */
+
+/** Incluye otro árbol en este. Sus personas aparecerán aquí y siempre estarán al día. */
+router.post('/:treeId/sources', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const { sourceTreeId } = validate(z.object({ sourceTreeId: z.uuid() }), req.body);
+  const current = await sourceIdsOf(db, tree.id);
+  if (current.includes(sourceTreeId)) throw badRequest('Ese árbol ya está incluido');
+  if (current.length >= MAX_SOURCES) throw badRequest(`Puedes combinar como máximo ${MAX_SOURCES} árboles`);
+  const source = await checkSource(db, tree.id, sourceTreeId, req.user);
+  await db('tree_sources').insert({ tree_id: tree.id, source_tree_id: source.id, added_by: req.user.id });
+  await db('trees').where({ id: tree.id }).update({ updated_at: db.fn.now() });
+  emitTreeChanged(tree.id, req.user.id);
+  res.status(201).json({ source: { id: source.id, name: source.name } });
+});
+
+/**
+ * Deja de incluir un árbol. Sus personas desaparecen de este árbol; las relaciones creadas aquí con
+ * ellas se conservan (ocultas) por si se vuelve a incluir.
+ */
+router.delete('/:treeId/sources/:sourceId', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const deleted = await db('tree_sources').where({ tree_id: tree.id, source_tree_id: req.params.sourceId }).del();
+  if (!deleted) throw notFound('Ese árbol no está incluido');
+  if (tree.root_person_id) {
+    const root = await db('persons').where({ id: tree.root_person_id }).first('tree_id');
+    if (root?.tree_id === req.params.sourceId) await db('trees').where({ id: tree.id }).update({ root_person_id: null });
+  }
+  await db('trees').where({ id: tree.id }).update({ updated_at: db.fn.now() });
+  emitTreeChanged(tree.id, req.user.id);
+  res.status(204).end();
 });
 
 router.patch('/:treeId', async (req, res) => {
@@ -121,7 +205,9 @@ router.patch('/:treeId', async (req, res) => {
   if (data.description !== undefined) patch.description = data.description;
   if (data.rootPersonId !== undefined) {
     if (data.rootPersonId) {
-      const p = await db('persons').where({ id: data.rootPersonId, tree_id: tree.id }).first();
+      // Puede ser también una persona de un árbol combinado
+      const scope = await visibleScope(db, tree.id, req.user);
+      const p = await db('persons').where({ id: data.rootPersonId }).whereIn('tree_id', scope).first();
       if (!p) throw badRequest('La persona raíz debe pertenecer al árbol');
     }
     patch.root_person_id = data.rootPersonId;
@@ -146,13 +232,25 @@ router.patch('/:treeId/layout', async (req, res) => {
     }),
     req.body,
   );
+  const scope = await visibleScope(db, tree.id, req.user);
   await db.transaction(async (trx) => {
-    if (data.reset) await trx('persons').where({ tree_id: tree.id }).update({ pos_x: null, pos_y: null });
+    if (data.reset) {
+      await trx('persons').where({ tree_id: tree.id }).update({ pos_x: null, pos_y: null });
+      await trx('tree_positions').where({ tree_id: tree.id }).del();
+    }
+    const ids = data.positions.map((p) => p.id);
+    const home = new Map((ids.length ? await trx('persons').whereIn('id', ids).whereIn('tree_id', scope).select('id', 'tree_id') : []).map((p) => [p.id, p.tree_id]));
     for (const p of data.positions) {
       const manual = p.x !== null && p.y !== null;
-      await trx('persons')
-        .where({ id: p.id, tree_id: tree.id })
-        .update({ pos_x: manual ? p.x : null, pos_y: manual ? p.y : null });
+      if (!home.has(p.id)) continue;
+      if (home.get(p.id) === tree.id) {
+        await trx('persons').where({ id: p.id }).update({ pos_x: manual ? p.x : null, pos_y: manual ? p.y : null });
+      } else if (manual) {
+        // Persona de un árbol combinado: su posición aquí se guarda aparte y no mueve su árbol original
+        await trx('tree_positions').insert({ tree_id: tree.id, person_id: p.id, x: p.x, y: p.y }).onConflict(['tree_id', 'person_id']).merge();
+      } else {
+        await trx('tree_positions').where({ tree_id: tree.id, person_id: p.id }).del();
+      }
     }
   });
   emitTreeChanged(tree.id, req.user.id);

@@ -4,7 +4,8 @@ import { db } from '../db/knex.js';
 import { validate } from '../utils/validate.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
-import { addParent, addPartner, addSibling, getPersonInTree, linkNewPerson, unionData } from '../services/relations.js';
+import { addParent, addPartner, addSibling, linkNewPerson, unionData } from '../services/relations.js';
+import { getOwnPerson, getPersonInScope, visibleScope } from '../services/treeScope.js';
 import { uploadPhoto } from '../middleware/upload.js';
 import { removePhoto, savePhoto } from '../services/storage.js';
 import { emitTreeChanged } from '../realtime.js';
@@ -142,11 +143,11 @@ const toNames = (p) => p && { firstSurname: p.first_surname, secondSurname: p.se
  * Apellidos de la persona nueva: los enviados o, si no se envía ninguno y se crea como familiar
  * de alguien, los heredados según la relación (ver utils/names.js).
  */
-async function resolveSurnames(trx, treeId, data) {
+async function resolveSurnames(trx, scope, data) {
   if (data.firstSurname !== undefined || data.secondSurname !== undefined || !data.relation || !data.relativeId) {
     return { firstSurname: data.firstSurname ?? '', secondSurname: data.secondSurname ?? '' };
   }
-  const inTree = (id) => trx('persons').where({ id, tree_id: treeId }).first();
+  const inTree = (id) => trx('persons').where({ id }).whereIn('tree_id', scope).first();
   const relative = await inTree(data.relativeId);
   const otherParent = data.otherParentId ? await inTree(data.otherParentId) : null;
   return suggestSurnames({
@@ -167,10 +168,14 @@ router.post(
     const data = validate(createSchema, req.body);
     const life = lifeDates(data); // valida antes de guardar nada
     if (data.relation === 'partner') unionData(unionOf(data));
+    // El familiar puede ser de este árbol o de un árbol combinado que el usuario puede ver
+    const scope = await visibleScope(db, tree.id, req.user);
+    if (data.relativeId) await getPersonInScope(db, scope, data.relativeId);
+    if (data.otherParentId) await getPersonInScope(db, scope, data.otherParentId);
     const photoUrl = await storeUploadedPhoto(req);
 
     const { person, relationships } = await db.transaction(async (trx) => {
-      const surnames = await resolveSurnames(trx, tree.id, data);
+      const surnames = await resolveSurnames(trx, scope, data);
       const [person] = await trx('persons')
         .insert({
           tree_id: tree.id,
@@ -192,7 +197,9 @@ router.post(
             union: data.relation === 'partner' ? unionOf(data) : undefined,
           })
         : [];
-      if (!tree.root_person_id) await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id });
+      // La primera persona pasa a ser la raíz (salvo en un árbol combinado, que ya tiene a sus familias)
+      const combined = await trx('tree_sources').where({ tree_id: tree.id }).first();
+      if (!tree.root_person_id && !combined) await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id });
       await touchTree(trx, tree.id);
       return { person, relationships };
     });
@@ -207,7 +214,7 @@ router.patch(
   uploadPhoto,
   cleanupOnError(async (req, res) => {
     const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
-    const person = await getPersonInTree(db, tree.id, req.params.personId);
+    const person = await getOwnPerson(db, tree.id, req.params.personId, await visibleScope(db, tree.id, req.user));
     const data = validate(updateSchema, req.body);
 
     const patch = { updated_at: db.fn.now() };
@@ -253,7 +260,7 @@ router.patch(
 /** Quién cambiaría de apellido (por herencia) si se cambian los de esta persona. No modifica nada. */
 router.post('/persons/:personId/surname-impact', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
-  const person = await getPersonInTree(db, tree.id, req.params.personId);
+  const person = await getOwnPerson(db, tree.id, req.params.personId, await visibleScope(db, tree.id, req.user));
   const data = validate(z.object({ firstSurname: surname.optional(), secondSurname: surname.optional() }), req.body);
   const impact = await surnameImpact(db, tree.id, person.id, data);
   const ids = impact.map((x) => x.id);
@@ -274,7 +281,7 @@ router.post('/persons/:personId/surname-impact', async (req, res) => {
 
 router.delete('/persons/:personId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
-  const person = await getPersonInTree(db, tree.id, req.params.personId);
+  const person = await getOwnPerson(db, tree.id, req.params.personId, await visibleScope(db, tree.id, req.user));
   await db('persons').where({ id: person.id }).del(); // las relaciones se borran en cascada
   await removePhoto(person.photo_url);
   await touchTree(db, tree.id);
@@ -294,9 +301,11 @@ const relSchema = z.object({
 router.post('/relationships', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const data = validate(relSchema, req.body);
+  // Se pueden relacionar personas de este árbol y de los árboles combinados (p. ej. unir dos familias)
+  const scope = await visibleScope(db, tree.id, req.user);
   const rel = await db.transaction(async (trx) => {
-    await getPersonInTree(trx, tree.id, data.personAId);
-    await getPersonInTree(trx, tree.id, data.personBId);
+    await getPersonInScope(trx, scope, data.personAId);
+    await getPersonInScope(trx, scope, data.personBId);
     const r =
       data.type === 'parent'
         ? await addParent(trx, tree.id, data.personAId, data.personBId)
@@ -310,11 +319,18 @@ router.post('/relationships', async (req, res) => {
   res.status(201).json({ relationship: serializeRelationship(rel) });
 });
 
+/** Relación guardada en este árbol. Las que vienen de un árbol combinado se cambian en su árbol. */
+async function ownRelationship(tree, relId, user) {
+  const rel = await db('relationships').where({ id: relId }).whereIn('tree_id', await visibleScope(db, tree.id, user)).first();
+  if (!rel) throw notFound('Relación no encontrada');
+  if (rel.tree_id !== tree.id) throw badRequest('Esta relación viene de otro árbol: cámbiala desde su árbol');
+  return rel;
+}
+
 /** Cambia el estado (pareja / expareja) y las fechas de boda y divorcio de una pareja. */
 router.patch('/relationships/:relId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
-  const rel = await db('relationships').where({ id: req.params.relId, tree_id: tree.id }).first();
-  if (!rel) throw notFound('Relación no encontrada');
+  const rel = await ownRelationship(tree, req.params.relId, req.user);
   if (rel.type !== 'partner') throw badRequest('Solo las relaciones de pareja tienen estado y fechas');
   const data = validate(z.object(unionFields), req.body);
   const patch = unionData(unionOf(data), rel);
@@ -328,8 +344,8 @@ router.patch('/relationships/:relId', async (req, res) => {
 
 router.delete('/relationships/:relId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
-  const deleted = await db('relationships').where({ id: req.params.relId, tree_id: tree.id }).del();
-  if (!deleted) throw notFound('Relación no encontrada');
+  const rel = await ownRelationship(tree, req.params.relId, req.user);
+  await db('relationships').where({ id: rel.id }).del();
   await touchTree(db, tree.id);
   emitTreeChanged(tree.id, req.user.id);
   res.status(204).end();

@@ -48,6 +48,7 @@ export const serializePerson = (p) => ({
 
 export const serializeRelationship = (r) => ({
   id: r.id,
+  treeId: r.tree_id,
   type: r.type,
   personAId: r.person_a_id,
   personBId: r.person_b_id,

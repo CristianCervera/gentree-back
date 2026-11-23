@@ -23,7 +23,10 @@ const FIELD = { first: 'first_surname', second: 'second_surname' };
  */
 export async function surnameImpact(db, treeId, personId, { firstSurname, secondSurname }) {
   const persons = new Map((await db('persons').where({ tree_id: treeId })).map((p) => [p.id, p]));
-  const rels = await db('relationships').where({ tree_id: treeId }).whereIn('type', ['parent', 'sibling']);
+  // Solo personas de este árbol: las que vienen de un árbol combinado se cambian en su propio árbol
+  const rels = (await db('relationships').where({ tree_id: treeId }).whereIn('type', ['parent', 'sibling'])).filter(
+    (r) => persons.has(r.person_a_id) && persons.has(r.person_b_id),
+  );
   const me = persons.get(personId);
   if (!me) return [];
 

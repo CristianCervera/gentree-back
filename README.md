@@ -65,11 +65,28 @@ el frontend muestra un aviso mientras tanto. `GET /api/health` sirve como compro
 | `persons`       | Nodo del árbol: nombre y sexo (`female`/`male`) obligatorios; primer y segundo apellido, fecha de nacimiento y de fallecimiento (exactas o solo el año, opcionales), `deceased`, descripción y foto opcional |
 | `relationships` | `parent` (A es progenitor de B) o `partner` (A y B son pareja) |
 | `tree_shares`   | Árboles compartidos con otros usuarios, con rol `viewer` o `editor` |
+| `tree_sources`  | Árboles combinados: qué árboles incluye cada árbol |
+| `tree_positions`| Posición manual, dentro de un árbol combinado, de las personas que vienen de otro árbol |
 | `messages`      | Mensajes directos entre usuarios |
 
 Reglas que valida la API: máximo dos progenitores por persona, sin ciclos
 (nadie puede ser antepasado de sí mismo), sin parejas duplicadas ni entre progenitor e hijo.
 Los árboles son privados: quien no es propietario ni invitado recibe un 404.
+
+### Árboles combinados
+
+Un árbol puede incluir otros árboles (por ejemplo, «Familia de Ana» y «Familia de Pedro»). Sus personas y relaciones
+no se copian: se leen en directo al abrir el árbol, así que siempre están al día, y al cambiar un árbol incluido se
+avisa (`tree:changed`) también a quienes tienen abierto el árbol que lo combina.
+
+- En el árbol combinado se pueden crear relaciones entre personas de distintos árboles (unir a Pedro y Ana como
+  pareja) y añadir personas nuevas (sus hijos). Todo eso se guarda solo en el árbol combinado: los originales no cambian.
+- Las personas y relaciones de un árbol incluido se editan o borran en su propio árbol (desde el combinado, 400).
+- Las reglas (dos progenitores, sin ciclos, sin duplicados) se comprueban sobre el árbol y todos los que incluye.
+- No se anidan: de un árbol incluido solo se toman sus propias personas, no las de los árboles que a su vez combine.
+- Privacidad: cada usuario solo ve los árboles incluidos a los que tiene acceso; del resto solo sabe que existen
+  (`sources[].accessible: false`). Para incluir un árbol hay que tener acceso a él.
+- Moverlas en el lienzo guarda su posición en el árbol combinado (`tree_positions`) sin mover el árbol original.
 
 ## Idiomas
 
@@ -96,10 +113,12 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 ### Árboles
 | Método | Ruta | Notas |
 |---|---|---|
-| GET | `/api/trees` | `{ owned, shared }` |
-| POST | `/api/trees` | `{ name, description?, startFrom: 'self'\|'other', rootPerson?: { name, description } }` |
-| GET | `/api/trees/:id` | `{ tree, persons, relationships }` (incluye `tree.role`) |
-| PATCH | `/api/trees/:id` | `{ name?, description?, rootPersonId? }` (editor) |
+| GET | `/api/trees` | `{ owned, shared }` (cada árbol con `personCount` y `sourceCount`) |
+| POST | `/api/trees` | `{ name, description?, startFrom: 'self'\|'other', rootPerson?: { name, description }, sources?: [treeId] }`. Con `sources` (árbol combinado) la primera persona es opcional |
+| GET | `/api/trees/:id` | `{ tree, sources, persons, relationships }` (incluye `tree.role`). Cada persona y relación lleva `treeId`, el árbol donde está guardada |
+| PATCH | `/api/trees/:id` | `{ name?, description?, rootPersonId? }` (editor; la raíz puede ser de un árbol combinado) |
+| POST | `/api/trees/:id/sources` | `{ sourceTreeId }`: incluye otro árbol (editor; necesitas acceso a ese árbol; máx. 10) |
+| DELETE | `/api/trees/:id/sources/:sourceId` | Deja de incluirlo (editor) |
 | DELETE | `/api/trees/:id` | Solo propietario |
 | GET | `/api/trees/:id/shares` | Usuarios con acceso |
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |

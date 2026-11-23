@@ -1,4 +1,11 @@
 import { badRequest, conflict, notFound } from '../utils/httpError.js';
+import { getPersonInScope, scopeOf } from './treeScope.js';
+
+/*
+ * Las reglas (dos progenitores como máximo, sin ciclos, sin duplicados...) se comprueban sobre el
+ * ámbito del árbol: el propio árbol y, si combina otros árboles, también los suyos. Las relaciones
+ * nuevas siempre se guardan en el árbol donde se crean (nunca en un árbol combinado).
+ */
 
 /** Obtiene una persona de un árbol concreto o lanza 404. */
 export async function getPersonInTree(trx, treeId, personId) {
@@ -7,12 +14,12 @@ export async function getPersonInTree(trx, treeId, personId) {
   return person;
 }
 
-export const parentsOf = (trx, personId) =>
-  trx('relationships').where({ type: 'parent', person_b_id: personId }).pluck('person_a_id');
+export const parentsOf = (trx, personId, scope) =>
+  trx('relationships').whereIn('tree_id', scope).where({ type: 'parent', person_b_id: personId }).pluck('person_a_id');
 
 /** ¿Es `candidateId` descendiente de `ancestorId`? (recorre las relaciones del árbol en memoria) */
-async function isDescendant(trx, treeId, ancestorId, candidateId) {
-  const rows = await trx('relationships').where({ tree_id: treeId, type: 'parent' }).select('person_a_id', 'person_b_id');
+async function isDescendant(trx, scope, ancestorId, candidateId) {
+  const rows = await trx('relationships').whereIn('tree_id', scope).where({ type: 'parent' }).select('person_a_id', 'person_b_id');
   const children = new Map();
   for (const r of rows) {
     if (!children.has(r.person_a_id)) children.set(r.person_a_id, []);
@@ -31,8 +38,8 @@ async function isDescendant(trx, treeId, ancestorId, candidateId) {
 }
 
 /** Hermanos «explícitos» de una persona (relaciones de tipo sibling, de forma transitiva). */
-async function explicitSiblings(trx, treeId, personId) {
-  const rows = await trx('relationships').where({ tree_id: treeId, type: 'sibling' }).select('person_a_id', 'person_b_id');
+async function explicitSiblings(trx, scope, personId) {
+  const rows = await trx('relationships').whereIn('tree_id', scope).where({ type: 'sibling' }).select('person_a_id', 'person_b_id');
   const seen = new Set([personId]);
   const stack = [personId];
   while (stack.length) {
@@ -56,17 +63,18 @@ async function explicitSiblings(trx, treeId, personId) {
  */
 export async function addParent(trx, treeId, parentId, childId, { shareWithSiblings = true } = {}) {
   if (parentId === childId) throw badRequest('Una persona no puede ser su propio progenitor');
-  const parents = await parentsOf(trx, childId);
+  const scope = await scopeOf(trx, treeId);
+  const parents = await parentsOf(trx, childId, scope);
   if (parents.includes(parentId)) throw conflict('Esa relación ya existe');
   if (parents.length >= 2) throw badRequest('Esta persona ya tiene dos progenitores');
-  if (await isDescendant(trx, treeId, childId, parentId)) {
+  if (await isDescendant(trx, scope, childId, parentId)) {
     throw badRequest('Relación imposible: un descendiente no puede ser también antepasado');
   }
   const [rel] = await trx('relationships')
     .insert({ tree_id: treeId, type: 'parent', person_a_id: parentId, person_b_id: childId })
     .returning('*');
   if (shareWithSiblings) {
-    const siblings = await explicitSiblings(trx, treeId, childId);
+    const siblings = await explicitSiblings(trx, scope, childId);
     for (const s of siblings) {
       try {
         await addParent(trx, treeId, parentId, s, { shareWithSiblings: false });
@@ -75,7 +83,9 @@ export async function addParent(trx, treeId, parentId, childId, { shareWithSibli
       }
     }
     // Las relaciones de hermanos entre quienes ahora comparten este progenitor sobran
-    const withParent = new Set(await trx('relationships').where({ type: 'parent', person_a_id: parentId }).pluck('person_b_id'));
+    const withParent = new Set(
+      await trx('relationships').whereIn('tree_id', scope).where({ type: 'parent', person_a_id: parentId }).pluck('person_b_id'),
+    );
     const group = [childId, ...siblings].filter((id) => withParent.has(id));
     if (group.length > 1) {
       await trx('relationships')
@@ -92,11 +102,13 @@ export async function addParent(trx, treeId, parentId, childId, { shareWithSibli
 export async function addSibling(trx, treeId, aId, bId) {
   if (aId === bId) throw badRequest('Una persona no puede ser hermana de sí misma');
   const [a, b] = [aId, bId].sort();
-  const [pa, pb] = await Promise.all([parentsOf(trx, a), parentsOf(trx, b)]);
-  if (pa.some((p) => pb.includes(p)) || (await explicitSiblings(trx, treeId, a)).includes(b)) {
+  const scope = await scopeOf(trx, treeId);
+  const [pa, pb] = await Promise.all([parentsOf(trx, a, scope), parentsOf(trx, b, scope)]);
+  if (pa.some((p) => pb.includes(p)) || (await explicitSiblings(trx, scope, a)).includes(b)) {
     throw conflict('Ya son hermanos');
   }
   const direct = await trx('relationships')
+    .whereIn('tree_id', scope)
     .whereIn('type', ['parent', 'partner'])
     .andWhere((q) => q.where({ person_a_id: a, person_b_id: b }).orWhere({ person_a_id: b, person_b_id: a }))
     .first();
@@ -128,9 +140,11 @@ export function unionData({ status, marriageDate, divorceDate }, current = {}) {
 export async function addPartner(trx, treeId, aId, bId, union = {}) {
   if (aId === bId) throw badRequest('Una persona no puede ser pareja de sí misma');
   const [a, b] = [aId, bId].sort();
-  const exists = await trx('relationships').where({ type: 'partner', person_a_id: a, person_b_id: b }).first();
+  const scope = await scopeOf(trx, treeId);
+  const exists = await trx('relationships').whereIn('tree_id', scope).where({ type: 'partner', person_a_id: a, person_b_id: b }).first();
   if (exists) throw conflict('Esa relación ya existe');
   const direct = await trx('relationships')
+    .whereIn('tree_id', scope)
     .where({ type: 'parent' })
     .andWhere((q) => q.where({ person_a_id: a, person_b_id: b }).orWhere({ person_a_id: b, person_b_id: a }))
     .first();
@@ -146,14 +160,15 @@ export async function addPartner(trx, treeId, aId, bId, union = {}) {
  * relation: 'parent' | 'child' | 'partner' | 'sibling'  (lo que la nueva persona ES de la existente)
  */
 export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { otherParentId, union } = {}) {
-  await getPersonInTree(trx, treeId, relativeId);
+  const scope = await scopeOf(trx, treeId);
+  await getPersonInScope(trx, scope, relativeId);
   switch (relation) {
     case 'parent':
       return [await addParent(trx, treeId, newId, relativeId)];
     case 'child': {
       const rels = [await addParent(trx, treeId, relativeId, newId)];
       if (otherParentId) {
-        await getPersonInTree(trx, treeId, otherParentId);
+        await getPersonInScope(trx, scope, otherParentId);
         rels.push(await addParent(trx, treeId, otherParentId, newId));
       }
       return rels;
@@ -161,7 +176,7 @@ export async function linkNewPerson(trx, treeId, newId, relation, relativeId, { 
     case 'partner':
       return [await addPartner(trx, treeId, newId, relativeId, union)];
     case 'sibling': {
-      const parents = await parentsOf(trx, relativeId);
+      const parents = await parentsOf(trx, relativeId, scope);
       // Sin padres en el árbol: se guarda como hermanos directamente
       if (!parents.length) return [await addSibling(trx, treeId, newId, relativeId)];
       const rels = [];
