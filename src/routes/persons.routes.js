@@ -4,7 +4,7 @@ import { db } from '../db/knex.js';
 import { validate } from '../utils/validate.js';
 import { badRequest, notFound } from '../utils/httpError.js';
 import { getTreeAccess } from '../services/treeAccess.js';
-import { addParent, addPartner, addSibling, linkNewPerson, unionData } from '../services/relations.js';
+import { addParent, addPartner, addSibling, linkNewPerson, shareChildren, unionData } from '../services/relations.js';
 import { getOwnPerson, getPersonInScope, visibleScope } from '../services/treeScope.js';
 import { uploadPhoto } from '../middleware/upload.js';
 import { removePhoto, savePhoto } from '../services/storage.js';
@@ -90,6 +90,12 @@ const personFields = {
   description: z.string().trim().max(2000, 'La descripción no puede superar 2000 caracteres'),
 };
 
+/** Lista de ids (en JSON o, si llega como formulario con foto, separados por comas). */
+const childIdsField = z.preprocess(
+  (v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v),
+  z.array(z.uuid()).max(100).optional().default([]),
+);
+
 const createSchema = z.object({
   name: personFields.name,
   firstSurname: personFields.firstSurname.optional(),
@@ -103,6 +109,8 @@ const createSchema = z.object({
   relation: z.preprocess(emptyToUndef, z.enum(['parent', 'child', 'partner', 'sibling']).optional()),
   relativeId: z.preprocess(emptyToUndef, z.uuid().optional()),
   otherParentId: z.preprocess(emptyToUndef, z.uuid().optional()),
+  // Al añadir una pareja: hijos de la otra persona de los que también es progenitor/a
+  sharedChildIds: childIdsField,
   ...unionFields,
 }).refine((d) => !d.relation || d.relativeId, { message: 'Indica con quién se relaciona', path: ['relativeId'] });
 
@@ -215,6 +223,9 @@ router.post(
             union: data.relation === 'partner' ? unionOf(data) : undefined,
           })
         : [];
+      if (data.relation === 'partner' && data.sharedChildIds.length) {
+        relationships.push(...(await shareChildren(trx, tree.id, data.relativeId, person.id, data.sharedChildIds)));
+      }
       // La primera persona pasa a ser la raíz (salvo en un árbol combinado, que ya tiene a sus familias)
       const combined = await trx('tree_sources').where({ tree_id: tree.id }).first();
       if (!tree.root_person_id && !combined) await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id });
@@ -228,6 +239,10 @@ router.post(
       ...(data.relation && { relation: data.relation, relative: personRef(kin.get(data.relativeId)) }),
       ...(data.otherParentId && { otherParent: personRef(kin.get(data.otherParentId)) }),
     });
+    // Los hijos en común que se le asignan, también en el historial
+    for (const rel of relationships.filter((x) => x.type === 'parent' && x.person_a_id === person.id && data.relation === 'partner')) {
+      await logActivity(tree.id, req.user.id, 'relationship.added', await relationshipRef(db, rel));
+    }
     emitTreeChanged(tree.id, req.user.id);
     res.status(201).json({ person: serializePerson(person), relationships: relationships.map(serializeRelationship) });
   }),
@@ -329,6 +344,8 @@ const relSchema = z.object({
   type: z.enum(['parent', 'partner', 'sibling']),
   personAId: z.uuid(),
   personBId: z.uuid(),
+  // Pareja: hijos que solo tenían a uno de los dos y son también del otro
+  sharedChildIds: childIdsField,
   ...unionFields,
 });
 
@@ -346,15 +363,20 @@ router.post('/relationships', async (req, res) => {
         : data.type === 'sibling'
           ? await addSibling(trx, tree.id, data.personAId, data.personBId)
           : await addPartner(trx, tree.id, data.personAId, data.personBId, unionOf(data));
+    const shared =
+      data.type === 'partner' && data.sharedChildIds.length
+        ? await shareChildren(trx, tree.id, data.personAId, data.personBId, data.sharedChildIds)
+        : [];
     await touchTree(trx, tree.id);
-    return r;
+    return Object.assign(r, { shared });
   });
   await logActivity(tree.id, req.user.id, 'relationship.added', {
     ...(await relationshipRef(db, rel)),
     ...(rel.marriage_date && { marriageDate: rel.marriage_date }),
   });
+  for (const extra of rel.shared) await logActivity(tree.id, req.user.id, 'relationship.added', await relationshipRef(db, extra));
   emitTreeChanged(tree.id, req.user.id);
-  res.status(201).json({ relationship: serializeRelationship(rel) });
+  res.status(201).json({ relationship: serializeRelationship(rel), relationships: rel.shared.map(serializeRelationship) });
 });
 
 /** Relación guardada en este árbol. Las que vienen de un árbol combinado se cambian en su árbol. */
