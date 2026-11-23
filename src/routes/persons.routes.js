@@ -12,6 +12,7 @@ import { emitTreeChanged } from '../realtime.js';
 import { serializePerson, serializeRelationship } from '../utils/serializers.js';
 import { suggestSurnames } from '../utils/names.js';
 import { surnameImpact } from '../services/surnames.js';
+import { logActivity, personRef, personsById, relationshipRef } from '../services/activity.js';
 
 // Montado en /api/trees/:treeId
 const router = Router({ mergeParams: true });
@@ -158,6 +159,23 @@ async function resolveSurnames(trx, scope, data) {
   });
 }
 
+/** Qué datos de la persona han cambiado de verdad (para el historial). */
+const FIELDS = {
+  name: ['name'],
+  surnames: ['first_surname', 'second_surname'],
+  sex: ['sex'],
+  birthDate: ['birth_date', 'birth_precision'],
+  deceased: ['deceased'],
+  deathDate: ['death_date', 'death_precision'],
+  extramarital: ['extramarital'],
+  description: ['description'],
+  photo: ['photo_url'],
+};
+const same = (a, b) => String(a ?? '') === String(b ?? '');
+function changedFields(before, after) {
+  return Object.keys(FIELDS).filter((f) => FIELDS[f].some((c) => !same(before[c], after[c])));
+}
+
 const touchTree = (trx, treeId) => trx('trees').where({ id: treeId }).update({ updated_at: trx.fn.now() });
 
 router.post(
@@ -204,6 +222,12 @@ router.post(
       return { person, relationships };
     });
 
+    const kin = await personsById(db, [data.relativeId, data.otherParentId].filter(Boolean));
+    await logActivity(tree.id, req.user.id, 'person.added', {
+      person: personRef(person),
+      ...(data.relation && { relation: data.relation, relative: personRef(kin.get(data.relativeId)) }),
+      ...(data.otherParentId && { otherParent: personRef(kin.get(data.otherParentId)) }),
+    });
     emitTreeChanged(tree.id, req.user.id);
     res.status(201).json({ person: serializePerson(person), relationships: relationships.map(serializeRelationship) });
   }),
@@ -252,6 +276,15 @@ router.patch(
     });
     if ('photo_url' in patch && person.photo_url !== patch.photo_url) await removePhoto(person.photo_url);
     await touchTree(db, tree.id);
+    const fields = changedFields(person, updated);
+    if (fields.length || relatives.length) {
+      await logActivity(tree.id, req.user.id, 'person.updated', {
+        person: personRef(updated),
+        fields,
+        ...(fields.includes('name') && { from: personRef(person).name }),
+        ...(relatives.length && { surnames: relatives.length }),
+      });
+    }
     emitTreeChanged(tree.id, req.user.id);
     res.json({ person: serializePerson(updated), surnamesUpdated: relatives.length });
   }),
@@ -285,6 +318,7 @@ router.delete('/persons/:personId', async (req, res) => {
   await db('persons').where({ id: person.id }).del(); // las relaciones se borran en cascada
   await removePhoto(person.photo_url);
   await touchTree(db, tree.id);
+  await logActivity(tree.id, req.user.id, 'person.deleted', { person: personRef(person) });
   emitTreeChanged(tree.id, req.user.id);
   res.status(204).end();
 });
@@ -315,6 +349,10 @@ router.post('/relationships', async (req, res) => {
     await touchTree(trx, tree.id);
     return r;
   });
+  await logActivity(tree.id, req.user.id, 'relationship.added', {
+    ...(await relationshipRef(db, rel)),
+    ...(rel.marriage_date && { marriageDate: rel.marriage_date }),
+  });
   emitTreeChanged(tree.id, req.user.id);
   res.status(201).json({ relationship: serializeRelationship(rel) });
 });
@@ -338,6 +376,14 @@ router.patch('/relationships/:relId', async (req, res) => {
     ? await db('relationships').where({ id: rel.id }).update(patch).returning('*')
     : [rel];
   await touchTree(db, tree.id);
+  if (Object.keys(patch).length) {
+    await logActivity(tree.id, req.user.id, 'relationship.updated', {
+      ...(await relationshipRef(db, updated)),
+      status: updated.status || 'current',
+      marriageDate: updated.marriage_date ?? null,
+      divorceDate: updated.divorce_date ?? null,
+    });
+  }
   emitTreeChanged(tree.id, req.user.id);
   res.json({ relationship: serializeRelationship(updated) });
 });
@@ -345,7 +391,9 @@ router.patch('/relationships/:relId', async (req, res) => {
 router.delete('/relationships/:relId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
   const rel = await ownRelationship(tree, req.params.relId, req.user);
+  const ref = await relationshipRef(db, rel);
   await db('relationships').where({ id: rel.id }).del();
+  await logActivity(tree.id, req.user.id, 'relationship.removed', ref);
   await touchTree(db, tree.id);
   emitTreeChanged(tree.id, req.user.id);
   res.status(204).end();

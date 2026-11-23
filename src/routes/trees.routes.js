@@ -11,6 +11,7 @@ import { publicUser, serializePerson, serializeRelationship, serializeTree } fro
 import { removePhoto } from '../services/storage.js';
 import personsRouter, { birthDateField, birthToDb, sexField } from './persons.routes.js';
 import { splitFullName } from '../utils/names.js';
+import { logActivity, personRef } from '../services/activity.js';
 import { MAX_SOURCES, getPersonInScope, roleIn, sourceIdsOf, sourcesFor, visibleScope } from '../services/treeScope.js';
 
 const router = Router();
@@ -111,6 +112,8 @@ router.post('/', async (req, res) => {
     const [updated] = await trx('trees').where({ id: tree.id }).update({ root_person_id: person.id }).returning('*');
     return updated;
   });
+  const included = sources.length ? await db('trees').whereIn('id', sources).select('id', 'name') : [];
+  await logActivity(result.id, req.user.id, 'tree.created', { name: result.name, ...(included.length && { sources: included }) });
   res.status(201).json({ tree: { ...serializeTree(result), role: 'owner' } });
 });
 
@@ -173,6 +176,7 @@ router.post('/:treeId/sources', async (req, res) => {
   const source = await checkSource(db, tree.id, sourceTreeId, req.user);
   await db('tree_sources').insert({ tree_id: tree.id, source_tree_id: source.id, added_by: req.user.id });
   await db('trees').where({ id: tree.id }).update({ updated_at: db.fn.now() });
+  await logActivity(tree.id, req.user.id, 'source.added', { tree: { id: source.id, name: source.name } });
   emitTreeChanged(tree.id, req.user.id);
   res.status(201).json({ source: { id: source.id, name: source.name } });
 });
@@ -183,8 +187,10 @@ router.post('/:treeId/sources', async (req, res) => {
  */
 router.delete('/:treeId/sources/:sourceId', async (req, res) => {
   const { tree } = await getTreeAccess(req.params.treeId, req.user, 'editor');
+  const removed = await db('trees').where({ id: req.params.sourceId }).first('id', 'name');
   const deleted = await db('tree_sources').where({ tree_id: tree.id, source_tree_id: req.params.sourceId }).del();
   if (!deleted) throw notFound('Ese árbol no está incluido');
+  await logActivity(tree.id, req.user.id, 'source.removed', { tree: removed ? { id: removed.id, name: removed.name } : null });
   if (tree.root_person_id) {
     const root = await db('persons').where({ id: tree.root_person_id }).first('tree_id');
     if (root?.tree_id === req.params.sourceId) await db('trees').where({ id: tree.id }).update({ root_person_id: null });
@@ -213,6 +219,12 @@ router.patch('/:treeId', async (req, res) => {
     patch.root_person_id = data.rootPersonId;
   }
   const [updated] = await db('trees').where({ id: tree.id }).update(patch).returning('*');
+  if (updated.name !== tree.name) await logActivity(tree.id, req.user.id, 'tree.renamed', { from: tree.name, to: updated.name });
+  if (updated.description !== tree.description) await logActivity(tree.id, req.user.id, 'tree.description', {});
+  if (updated.root_person_id !== tree.root_person_id) {
+    const root = updated.root_person_id ? await db('persons').where({ id: updated.root_person_id }).first() : null;
+    await logActivity(tree.id, req.user.id, 'tree.root', { person: personRef(root) });
+  }
   emitTreeChanged(tree.id, req.user.id);
   res.json({ tree: serializeTree(updated) });
 });
@@ -253,6 +265,7 @@ router.patch('/:treeId/layout', async (req, res) => {
       }
     }
   });
+  if (data.reset) await logActivity(tree.id, req.user.id, 'layout.reset', {});
   emitTreeChanged(tree.id, req.user.id);
   res.json({ ok: true });
 });
@@ -265,6 +278,39 @@ router.delete('/:treeId', async (req, res) => {
   await Promise.all(photos.map(removePhoto));
   members.forEach((uid) => emitToUser(uid, 'tree:removed', { treeId: tree.id }));
   res.status(204).end();
+});
+
+/* ---------- Historial de cambios ---------- */
+
+/**
+ * Historial del árbol, del más reciente al más antiguo. Lo ve cualquiera con acceso al árbol.
+ * Paginación: `before` (fecha ISO de la última entrada recibida) y `limit` (máx. 100).
+ */
+router.get('/:treeId/activity', async (req, res) => {
+  const { tree } = await getTreeAccess(req.params.treeId, req.user);
+  const { before, limit } = validate(
+    z.object({ before: z.iso.datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(100).default(30) }),
+    req.query,
+  );
+  const rows = await db('tree_activity as a')
+    .leftJoin('users as u', 'u.id', 'a.user_id')
+    .where('a.tree_id', tree.id)
+    .modify((q) => before && q.where('a.created_at', '<', before))
+    .orderBy('a.created_at', 'desc')
+    .limit(limit + 1)
+    .select('a.*', 'u.username', 'u.display_name', 'u.avatar_url');
+  const page = rows.slice(0, limit);
+  res.json({
+    items: page.map((a) => ({
+      id: a.id,
+      action: a.action,
+      data: a.data,
+      createdAt: a.created_at,
+      // null si la cuenta ya no existe
+      user: a.user_id ? { id: a.user_id, username: a.username, displayName: a.display_name, avatarUrl: a.avatar_url } : null,
+    })),
+    nextBefore: rows.length > limit ? new Date(page.at(-1).created_at).toISOString() : null,
+  });
 });
 
 /* ---------- Compartir ---------- */
@@ -296,6 +342,7 @@ router.post('/:treeId/shares', async (req, res) => {
     .onConflict(['tree_id', 'user_id'])
     .merge({ role });
   emitToUser(userId, 'tree:shared', { treeId: tree.id, name: tree.name, by: publicUser(req.user), role });
+  await logActivity(tree.id, req.user.id, 'share.added', { user: { id: user.id, name: user.display_name }, role });
   res.status(201).json({ share: { user: publicUser(user), role } });
 });
 
@@ -305,6 +352,11 @@ router.delete('/:treeId/shares/:userId', async (req, res) => {
   const deleted = await db('tree_shares').where({ tree_id: tree.id, user_id: req.params.userId }).del();
   if (!deleted) throw notFound('Ese usuario no tiene acceso a este árbol');
   if (!leaving) emitToUser(req.params.userId, 'tree:removed', { treeId: tree.id });
+  if (leaving) await logActivity(tree.id, req.user.id, 'share.left', {});
+  else {
+    const gone = await db('users').where({ id: req.params.userId }).first('id', 'display_name');
+    await logActivity(tree.id, req.user.id, 'share.removed', { user: gone ? { id: gone.id, name: gone.display_name } : null });
+  }
   res.status(204).end();
 });
 
@@ -345,6 +397,7 @@ router.post('/:treeId/invites', async (req, res) => {
       expires_at: days ? new Date(Date.now() + days * 86400_000) : null,
     })
     .returning('*');
+  await logActivity(tree.id, req.user.id, 'invite.created', { role, expiresIn });
   res.status(201).json({ invite: serializeInvite(invite) });
 });
 
@@ -355,6 +408,7 @@ router.delete('/:treeId/invites/:inviteId', async (req, res) => {
     .whereNull('revoked_at')
     .update({ revoked_at: db.fn.now() });
   if (!updated) throw notFound('Invitación no encontrada');
+  await logActivity(tree.id, req.user.id, 'invite.revoked', {});
   res.status(204).end();
 });
 

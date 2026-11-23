@@ -67,6 +67,7 @@ el frontend muestra un aviso mientras tanto. `GET /api/health` sirve como compro
 | `tree_shares`   | Árboles compartidos con otros usuarios, con rol `viewer` o `editor` |
 | `tree_sources`  | Árboles combinados: qué árboles incluye cada árbol |
 | `tree_positions`| Posición manual, dentro de un árbol combinado, de las personas que vienen de otro árbol |
+| `tree_activity` | Historial de cambios de cada árbol: quién (`user_id`), qué (`action` y `data`, con los nombres de ese momento) y cuándo |
 | `messages`      | Mensajes directos entre usuarios |
 
 Reglas que valida la API: máximo dos progenitores por persona, sin ciclos
@@ -123,6 +124,15 @@ Todas las rutas (salvo registro/login/google/config/health) requieren `Authoriza
 | GET | `/api/trees/:id/shares` | Usuarios con acceso |
 | POST | `/api/trees/:id/shares` | `{ userId, role: 'viewer'\|'editor' }` (propietario) |
 | DELETE | `/api/trees/:id/shares/:userId` | Propietario, o el propio invitado para abandonar el árbol |
+
+### Historial de cambios
+| GET | `/api/trees/:id/activity?limit=30&before=ISO` | Cambios del árbol, del más reciente al más antiguo: `{ items: [{ id, action, data, createdAt, user }], nextBefore }`. Lo ve cualquiera con acceso al árbol |
+|---|---|---|
+
+Se apuntan: crear el árbol, renombrarlo, cambiar su descripción o la persona raíz; añadir, editar (con los campos
+cambiados) y eliminar personas; crear, cambiar y quitar relaciones; compartir, quitar el acceso o abandonar el árbol;
+crear, desactivar y usar enlaces de invitación; incluir o quitar árboles combinados y ordenar el árbol
+automáticamente. Mover a alguien en el lienzo no se apunta. `data` guarda los nombres tal como eran en ese momento.
 
 ### Fechas de nacimiento y fallecimiento: exactas o solo el año
 `birthDate` y `deathDate` aceptan `AAAA-MM-DD` o solo `AAAA`. Con solo el año, el nacimiento se guarda el 1 de enero
