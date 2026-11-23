@@ -6,7 +6,7 @@ export const app = createApp();
 export const api = () => request(app);
 
 export async function resetDb() {
-  await db.raw('TRUNCATE admin_actions, messages, tree_invites, tree_shares, relationships, persons, trees, users RESTART IDENTITY CASCADE');
+  await db.raw('TRUNCATE admin_actions, messages, tree_invites, tree_positions, tree_sources, tree_shares, relationships, persons, trees, users RESTART IDENTITY CASCADE');
 }
 
 let n = 0;
