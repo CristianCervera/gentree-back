@@ -49,3 +49,17 @@ describe('suggestSurnames con sexo', () => {
     expect(suggestSurnames({ relation: 'child', relative: { ...ana, sex: null }, otherParent: { firstSurname: 'Ruiz' } })).toEqual({ firstSurname: 'García', secondSurname: 'Ruiz' });
   });
 });
+
+describe('apellidos de un hijo: primero el del padre y después el de la madre', () => {
+  const pedro = { firstSurname: 'García', secondSurname: 'Martín', sex: 'male' };
+  const ana = { firstSurname: 'López', secondSurname: 'Vidal', sex: 'female' };
+  const child = (relative, otherParent) => suggestSurnames({ relation: 'child', relative, otherParent });
+  it('da igual desde quién se cree', () => {
+    expect(child(pedro, ana)).toEqual({ firstSurname: 'García', secondSurname: 'López' });
+    expect(child(ana, pedro)).toEqual({ firstSurname: 'García', secondSurname: 'López' });
+  });
+  it('con un solo progenitor, su apellido va en su lugar', () => {
+    expect(child(pedro)).toEqual({ firstSurname: 'García', secondSurname: '' });
+    expect(child(ana)).toEqual({ firstSurname: '', secondSurname: 'López' });
+  });
+});
