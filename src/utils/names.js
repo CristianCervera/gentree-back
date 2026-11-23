@@ -28,10 +28,26 @@ export function splitFullName(full) {
 export const fullName = (p) => [p.name, p.first_surname ?? p.firstSurname, p.second_surname ?? p.secondSurname].filter(Boolean).join(' ');
 
 /**
+ * Apellidos de un hijo: SIEMPRE el primer apellido del padre en primer lugar y el primer apellido de la
+ * madre en segundo, se cree desde el padre o desde la madre. Con un solo progenitor conocido, su apellido
+ * va en el lugar que le corresponde (el de la madre sola, de segundo). Si los dos progenitores son del
+ * mismo sexo (o falta el sexo), primero el de la persona desde la que se añade.
+ */
+export function childSurnames(relative, otherParent = null) {
+  const parents = [relative, otherParent].filter(Boolean);
+  const father = parents.find((p) => p.sex === 'male');
+  const mother = parents.find((p) => p.sex === 'female');
+  if (father && mother) return { firstSurname: father.firstSurname || '', secondSurname: mother.firstSurname || '' };
+  if (parents.length === 1 && mother) return { firstSurname: '', secondSurname: mother.firstSurname || '' };
+  if (parents.length === 1 && father) return { firstSurname: father.firstSurname || '', secondSurname: '' };
+  return { firstSurname: relative.firstSurname || '', secondSurname: otherParent?.firstSurname || '' };
+}
+
+/**
  * Apellidos sugeridos para una persona nueva según su relación con otra existente
  * (norma española: primer apellido del padre y, después, el de la madre):
- * - hijo/a: primer apellido de cada progenitor; si se sabe quién es el padre y quién la madre,
- *   primero el del padre. Si no, primero el de la persona desde la que se añade.
+ * - hijo/a: primer apellido del padre y, de segundo, el primero de la madre, se cree desde quien se cree
+ *   (ver childSurnames).
  * - hermano/a: los mismos apellidos.
  * - progenitor: el padre hereda el primer apellido de la persona y la madre, el segundo.
  *   Sin sexo indicado no se sugiere nada (no se puede saber cuál le corresponde).
@@ -42,11 +58,8 @@ export function suggestSurnames({ relation, relative, otherParent = null, sex = 
   const none = { firstSurname: '', secondSurname: '' };
   if (!relative) return none;
   switch (relation) {
-    case 'child': {
-      let [first, second] = [relative.firstSurname || '', otherParent?.firstSurname || ''];
-      if (otherParent && relative.sex === 'female' && otherParent.sex === 'male') [first, second] = [second, first];
-      return { firstSurname: first, secondSurname: second };
-    }
+    case 'child':
+      return childSurnames(relative, otherParent);
     case 'sibling':
       return { firstSurname: relative.firstSurname || '', secondSurname: relative.secondSurname || '' };
     case 'parent':
