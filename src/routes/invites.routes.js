@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { logActivity } from '../services/activity.js';
 import rateLimit from 'express-rate-limit';
 import { db } from '../db/knex.js';
 import { config } from '../config.js';
@@ -59,6 +60,7 @@ router.post('/:token/accept', limiter, requireAuth, async (req, res) => {
   await db('tree_shares').insert({ tree_id: treeId, user_id: req.user.id, role }).onConflict(['tree_id', 'user_id']).merge({ role });
   if (!existing) {
     await db('tree_invites').where({ id: invite.id }).increment('uses', 1);
+    await logActivity(treeId, req.user.id, 'invite.accepted', { role });
     emitToUser(invite.owner_id, 'tree:joined', { treeId, treeName: invite.tree_name, user: publicUser(req.user), role });
   }
   res.json({ treeId, role });
