@@ -156,6 +156,24 @@ export async function addPartner(trx, treeId, aId, bId, union = {}) {
 }
 
 /**
+ * Hijos en común de una pareja recién formada: cada hijo cuyo único progenitor en el árbol es uno de los
+ * dos pasa a tener también al otro (p. ej. Laura solo tenía a Pedro y se añade a Carmen como pareja de
+ * Pedro y madre de Laura). Los hijos que ya tienen dos progenitores, o no son de ninguno, se ignoran.
+ * Devuelve las relaciones creadas.
+ */
+export async function shareChildren(trx, treeId, aId, bId, childIds = []) {
+  const scope = await scopeOf(trx, treeId);
+  const rels = [];
+  for (const childId of [...new Set(childIds)]) {
+    const parents = await parentsOf(trx, childId, scope);
+    if (parents.length !== 1 || ![aId, bId].includes(parents[0])) continue;
+    const other = parents[0] === aId ? bId : aId;
+    rels.push(await addParent(trx, treeId, other, childId));
+  }
+  return rels;
+}
+
+/**
  * Relaciona una persona recién creada (`newId`) con una existente (`relativeId`).
  * relation: 'parent' | 'child' | 'partner' | 'sibling'  (lo que la nueva persona ES de la existente)
  */

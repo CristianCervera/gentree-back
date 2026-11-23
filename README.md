@@ -152,6 +152,12 @@ Las relaciones también pueden ser de tipo `sibling` (hermanos cuyos padres no e
 como siempre. `POST /relationships` acepta `type: 'sibling'`. Cuando se añade un progenitor a uno de estos hermanos,
 se asigna también a los demás (si caben) y la relación `sibling` se elimina, porque ya se deduce del progenitor común.
 
+### Pareja de un progenitor: hijos en común
+Al crear una pareja (`POST /persons` con `relation: 'partner'`) o al unir a dos personas como pareja
+(`POST /relationships` con `type: 'partner'`) se puede enviar `sharedChildIds: [id]`: los hijos de uno de los dos
+que no tenían otro progenitor pasan a ser también hijos del otro (los que ya tienen dos progenitores o no son de
+ninguno se ignoran). Sin `sharedChildIds` no se enlaza a ningún hijo (madrastra o padrastro).
+
 ### Parejas: estado, boda y divorcio
 Las relaciones `partner` incluyen `status` (`current` | `ex`), `marriageDate` y `divorceDate`.
 
